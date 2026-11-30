@@ -1,9 +1,10 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.28.1 — main.py
+👖 BLUE JEANS WUXIA ENGINE v2.28.2 — main.py
 무협 웹소설 집필 엔진 (Streamlit Cloud 배포용)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.28.2 (2026-11-30) — 원고 DOCX·무공대전 DOCX 파일 이름에 생성 날짜·시각(KST, 연월일_시분)을 붙임 (JSON은 이미 적용)
 v2.28.1 (2026-11-30) — 기획서 보강 원칙 (prompt.py)
 v2.28.0 (2026-11-30) — 기획서 충실 원칙 (prompt.py SYSTEM_PROMPT)
 v2.27.0 (2026-11-30) — 기준표 H2에 첫 등장 한자 병기 검사 연결 (_hanja_terms, _prior_text)
@@ -2425,7 +2426,7 @@ def _render_work_board():
                         v for k, v in _work_sigs().items() if k != "core") and S.get("_board_docx"):
                     st.download_button(
                         f"📄 전체 원고 DOCX 받기 (EP{done[0]}~EP{done[-1]})", data=S["_board_docx"],
-                        file_name=f"{_title}_EP{done[0]:03d}-{done[-1]:03d}_{rt}_원고.docx",
+                        file_name=f"{_title}_EP{done[0]:03d}-{done[-1]:03d}_{rt}_원고_{datetime.now().strftime('%Y%m%d_%H%M')}.docx",
                         mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                         width="stretch", key="board_docx_dl",
                     )
@@ -4232,7 +4233,7 @@ with tab2:
                     st.download_button(
                         "📕 무공 대전 DOCX 다운로드",
                         data=_docx,
-                        file_name=f"{_wt}_무공대전_{datetime.now().strftime('%Y%m%d')}.docx",
+                        file_name=f"{_wt}_무공대전_{datetime.now().strftime('%Y%m%d_%H%M')}.docx",
                         mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                         width="stretch",
                     )
@@ -5412,7 +5413,7 @@ with tab3:
                         st.download_button(
                             "⑦ DOCX 다운로드",
                             data=docx_bytes,
-                            file_name=f"{safe_title}_EP{selected_ep:03d}_{rating}.docx",
+                            file_name=f"{safe_title}_EP{selected_ep:03d}_{rating}_{datetime.now().strftime('%Y%m%d_%H%M')}.docx",
                             mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                             width="stretch",
                         )
@@ -5545,7 +5546,7 @@ with tab3:
                             )
                             if st.download_button(
                                 f"📄 EP{_bs}~EP{_be} 원고 DOCX", data=_bdocx,
-                                file_name=f"{_btitle}_EP{_bs:03d}-{_be:03d}_{rating}_원고.docx",
+                                file_name=f"{_btitle}_EP{_bs:03d}-{_be:03d}_{rating}_원고_{datetime.now().strftime('%Y%m%d_%H%M')}.docx",
                                 mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                                 width="stretch", key=f"bundle_docx_{_bkey}",
                             ):
