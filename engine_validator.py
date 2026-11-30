@@ -6,6 +6,7 @@
 
 [변경 이력]
 v2.23.0 (2026-11-24) — 기준표 H3 떡밥 스케줄 (회수 장면 유무·회수 전 누설)
+v2.27.0 (2026-11-30) — H2: 처음 나오는 무공·고유명사에 한자 병기가 빠지면 미달 (collect_hanja_terms, missing_first_hanja)
 v2.25.0 (2026-11-30) — O1: 과거 장면 표지가 1화 70% 앞에 나오면 '절체절명 위기' 미달 (코드 판정)
 v2.21.0 (2026-11-24) — 기준표 O1(1화)·O2(2화) 초반 구성 요소 판정 (check="elements")
 v2.20.0 (2026-11-22) — format_dialogue_paragraphs()·dialogue_layout_issues(): 대사·지문 줄바꿈 원칙, 기준표 F1
@@ -126,6 +127,7 @@ v2.0 (2026-05) — 초기 자가 검수 엔진
 """
 
 import re
+import json
 from typing import List, Dict, Optional, Tuple
 
 # ═══════════════════════════════════════════════════
@@ -3018,10 +3020,48 @@ def _std_locate(quote: str, text: str, _cache: dict = None) -> Optional[float]:
     return pos[idx] / max(1, len(text))
 
 
+_HANJA_TERM_RE = re.compile(r"([가-힣]{2,8})\s?\(([\u4e00-\u9fff]{2,8})\)")
+
+
+_HANJA_STOP = {"대회", "학교", "선생", "학생", "특징", "정의"}
+
+
+def collect_hanja_terms(*sources) -> dict:
+    """설정 자료(기획서·무공 대전·컨셉 카드·세계관 사전) 속 '한글(漢字)' 표기를 모아 {한글: 漢字}로 돌려준다."""
+    out = {}
+    for src in sources:
+        if not src:
+            continue
+        txt = src if isinstance(src, str) else json.dumps(src, ensure_ascii=False)
+        for k, h in _HANJA_TERM_RE.findall(txt):
+            out.setdefault(k, h)
+    return out
+
+
+def missing_first_hanja(text: str, hanja_terms=None, prior_text: str = "") -> list:
+    """이 회차에 나오는 설정 용어 중, 앞 회차에서도 이 회차에서도 한자 병기가 한 번도 없는 것. [(한글, 漢字)]"""
+    if not text or not hanja_terms:
+        return []
+    out = []
+    for k, h in hanja_terms.items():
+        if k not in text or k in _HANJA_STOP:
+            continue
+        pat = re.compile(re.escape(k) + r"\s?\([\u4e00-\u9fff]")
+        if pat.search(text) or (prior_text and pat.search(prior_text)):
+            continue
+        # 더 긴 용어의 일부로만 나온 경우(화산 ⊂ 화산장풍)는 건너뛴다
+        longer = [x for x in hanja_terms if x != k and k in x and x in text]
+        if longer and all(text.count(k) <= sum(text.count(x) for x in longer) for _ in [0]):
+            continue
+        out.append((k, h))
+    return out
+
+
 def evaluate_episode_standard(text: str, ep_number: int = 0, llm_result=None,
                               concept_card=None, platform: str = "문피아",
                               episode_plot=None, has_prev_hook: bool = False,
-                              has_ledger: bool = False, symbol_rules=None, hook_ids=None) -> dict:
+                              has_ledger: bool = False, symbol_rules=None, hook_ids=None,
+                              hanja_terms=None, prior_text: str = "") -> dict:
     """회차 기준표 판정.
 
     Returns:
@@ -3085,7 +3125,12 @@ def evaluate_episode_standard(text: str, ep_number: int = 0, llm_result=None,
         if iid == "H2":
             lim = standard_hanja_limit(concept_card, ep_number)
             n = len(_HANJA_PAREN_RE.findall(text))
-            row(it, "충족" if n <= lim else "미달", f"{n}회 (상한 {lim}회)")
+            # v2.27.0 — 처음 나오는 무공·고유명사에 한자 병기가 빠졌는가 (작가 규칙: 첫 등장은 반드시 병기)
+            miss = missing_first_hanja(text, hanja_terms, prior_text)
+            d = f"{n}회 (상한 {lim}회)"
+            if miss:
+                d += " / 첫 등장인데 한자 병기 없음: " + ", ".join(f"{k}({v})" for k, v in miss[:8])
+            row(it, "충족" if (n <= lim and not miss) else "미달", d)
             continue
         if not have_llm:
             row(it, "판정 불가", "판정관 응답 없음")

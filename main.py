@@ -1,9 +1,10 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.26.2 — main.py
+👖 BLUE JEANS WUXIA ENGINE v2.27.0 — main.py
 무협 웹소설 집필 엔진 (Streamlit Cloud 배포용)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.27.0 (2026-11-30) — 기준표 H2에 첫 등장 한자 병기 검사 연결 (_hanja_terms, _prior_text)
 v2.26.2 (2026-11-30) — 대회 규칙 누락 수정·1화 승부의 규칙 점검 (prompt.py)
 v2.26.1 (2026-11-30) — Core Arc 새로 생성: 작가 설정 잠금을 최우선으로 주입(이전에는 빠져 있었음), '구성부터 다시' 체크 시 예전 원고 발췌를 참고하지 않음
 v2.26.0 (2026-11-30) — UI: 현황판 '지금 할 일'을 하나만 크게 표시(나머지는 접음), 미정 N건 알림 제거
@@ -610,6 +611,7 @@ from engine_validator import (
     get_validation_mode_for_episode,
     generate_material_usage_report,
     summarize_cumulative_25,
+    collect_hanja_terms,            # v2.27.0
     scan_prose_style,               # v2.2.0 신규
     format_prose_scan_report,       # v2.2.0 신규
     scan_martial_consistency,       # v2.5.0 신규
@@ -890,6 +892,19 @@ def call_claude(prompt, max_tokens=MAX_TOKENS_STRUCTURE, model=None, system=None
         except Exception:
             pass
     return "".join(full)
+
+
+def _hanja_terms():
+    """v2.27.0 — 설정 자료에서 '한글(漢字)' 용어를 모은다."""
+    S = st.session_state
+    return collect_hanja_terms(S.get("brief_text"), S.get("martial_bible"), S.get("concept_card"),
+                               S.get("canon_glossary"), S.get("canon_locks"))
+
+
+def _prior_text(ep, rating="15금"):
+    S = st.session_state
+    slot = (S.get("episodes_19") if rating == "19금" else S.get("episodes_15")) or {}
+    return "\n".join(str(v) for k, v in slot.items() if str(k).isdigit() and int(k) < int(ep) and v)
 
 
 _END_OK = set('.!?…"\'”’」』)])*—')
@@ -1972,6 +1987,7 @@ def _judge_episode(ep, text, platform, rating="15금"):
             max_tokens=MAX_TOKENS_ANALYSIS, model=MODEL_SONNET,
         )),
         cc, platform, S.episode_plots.get(ep),
+        hanja_terms=_hanja_terms(), prior_text=_prior_text(ep, rating),   # v2.27.0
         has_prev_hook=bool(prev_hook), has_ledger=bool(done),
         symbol_rules=parse_symbol_rules(S.get("canon_glossary") or ""),
         hook_ids=_hk_ids,
@@ -5032,6 +5048,7 @@ with tab3:
                             _text, selected_ep, safe_json(_raw),
                             st.session_state.concept_card, platform, _plot_now,
                             has_prev_hook=bool(_ph), has_ledger=bool(_dn),
+                            hanja_terms=_hanja_terms(), prior_text=_prior_text(selected_ep, rating),   # v2.27.0
                         )
 
                     _sc1, _sc2 = st.columns(2)
