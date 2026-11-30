@@ -731,6 +731,42 @@ def _codex_field_table(doc, entry):
         _add_run(p1, value, size=9.5, color=DARK)
 
 
+def build_glossary_docx(glossary_text, title="", stamp=""):
+    """v2.29.0 — 📚 용어사전 DOCX. '[분류]' 줄은 소제목, '- 용어: 뜻 (출처)' 줄은 항목.
+    출처가 '원고 n화'인 항목(원고에서 새로 생긴 것)은 남색으로 표시한다."""
+    doc = Document()
+    _setup_page(doc)
+    NAVY = RGBColor(0x19, 0x19, 0x70)
+    p = doc.add_paragraph()
+    _add_run(p, f"{title} 용어사전".strip(), size=18, bold=True)
+    p = doc.add_paragraph()
+    _add_run(p, (f"생성 {stamp} · " if stamp else "") + "남색은 원고를 쓰면서 새로 생긴 항목입니다.", size=9)
+    for raw in (glossary_text or "").split("\n"):
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            p = doc.add_paragraph()
+            p.paragraph_format.space_before = Pt(14)
+            _add_run(p, line[1:-1], size=13, bold=True)
+            continue
+        body = line[1:].strip() if line.startswith("-") else line
+        term, sep, mean = body.partition(":")
+        p = doc.add_paragraph()
+        p.paragraph_format.space_after = Pt(4)
+        if not sep:
+            _add_run(p, body, size=10.5)
+            continue
+        is_new = bool(re.search(r"\(원고 [^)]*화[^)]*\)\s*$", mean))
+        r = _add_run(p, term.strip(), size=10.5, bold=True)
+        if is_new:
+            r.font.color.rgb = NAVY
+        _add_run(p, "  " + mean.strip(), size=10.5)
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
 def build_martial_codex_docx(martial_bible, concept=None, title_suffix="무공 대전"):
     """무공 대전 별첨 문서 DOCX 생성 (v2.7.0 신규).
 

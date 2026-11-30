@@ -1,9 +1,13 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.28.2 — main.py
+👖 BLUE JEANS WUXIA ENGINE v2.29.0 — main.py
 무협 웹소설 집필 엔진 (Streamlit Cloud 배포용)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.29.0 (2026-12-01) — 📚 용어사전이 엔진에 실린다
+  · 회차를 쓰고 대장을 만들 때마다 사전에 없는 새 용어를 사전 끝에 자동으로 덧붙인다 (추가 호출 없음, _glossary_text·_glossary_absorb)
+  · 덧붙인 줄은 다음 회차 집필·판정·한자 병기 검사에 바로 들어가고 백업 JSON에도 저장된다
+  · 사전 칸에 '📚 용어사전 DOCX' 받기 (파일 이름에 날짜·시각), 방금 덧붙인 항목 표시
 v2.28.2 (2026-11-30) — 원고 DOCX·무공대전 DOCX 파일 이름에 생성 날짜·시각(KST, 연월일_시분)을 붙임 (JSON은 이미 적용)
 v2.28.1 (2026-11-30) — 기획서 보강 원칙 (prompt.py)
 v2.28.0 (2026-11-30) — 기획서 충실 원칙 (prompt.py SYSTEM_PROMPT)
@@ -577,6 +581,7 @@ from prompt import (
     build_length_insert_prompt,            # v2.17.1 — 절약형 분량 보강
     ledger_state_text,                     # v2.19.0 — 상태 장부
     build_glossary_draft,                  # v2.19.0 — 세계관 사전 초안
+    glossary_append_from_ledger, GLOSSARY_AUTO_HEADER,   # v2.29.0 — 용어사전 자동 덧붙임
     collect_open_items,                    # v2.22.0 — 미정 해결
     build_resolve_open_item_prompt,
     normalize_hook_schedule, hook_schedule_check, hooks_for_episode,   # v2.23.0 — 떡밥 스케줄
@@ -605,6 +610,7 @@ from parser import parse_brief, split_episodes   # v2.19.0 split_episodes
 from docx_builder import (
     build_episode_docx, build_season_docx, build_proposal_docx,
     build_martial_codex_docx,           # v2.7.0 신규
+    build_glossary_docx,                # v2.29.0 신규
 )
 # v2.0 자가 검수 엔진
 from engine_validator import (
@@ -897,11 +903,40 @@ def call_claude(prompt, max_tokens=MAX_TOKENS_STRUCTURE, model=None, system=None
     return "".join(full)
 
 
+def _glossary_text():
+    """v2.29.0 — 용어사전 전체: 작가 확정본 + 이번 실행에서 엔진이 덧붙였지만 아직 칸에 옮기지 않은 줄."""
+    S = st.session_state
+    base = S.get("canon_glossary") or ""
+    pend = S.get("_glossary_pending") or []
+    if not pend:
+        return base
+    head = "" if GLOSSARY_AUTO_HEADER in base else ((("\n\n" if base.strip() else "") + GLOSSARY_AUTO_HEADER))
+    return base.rstrip() + head + "\n" + "\n".join(pend)
+
+
+def _glossary_flush():
+    """덧붙일 줄을 사전 칸에 옮긴다. 사전 입력 칸이 그려지기 전에만 부른다(위젯 값 변경 제한)."""
+    S = st.session_state
+    if S.get("_glossary_pending"):
+        S["canon_glossary"] = _glossary_text()
+        S["_glossary_pending"] = []
+
+
+def _glossary_absorb(ep, entry):
+    """v2.29.0 — 대장 한 회분에서 사전에 없는 용어를 뽑아 덧붙일 줄에 쌓는다 (LLM 호출 없음)."""
+    S = st.session_state
+    _, added = glossary_append_from_ledger(_glossary_text(), entry, ep)
+    if added:
+        S["_glossary_pending"] = list(S.get("_glossary_pending") or []) + added
+        S["_glossary_added_last"] = {"ep": int(ep), "lines": added}
+    return added
+
+
 def _hanja_terms():
     """v2.27.0 — 설정 자료에서 '한글(漢字)' 용어를 모은다."""
     S = st.session_state
     return collect_hanja_terms(S.get("brief_text"), S.get("martial_bible"), S.get("concept_card"),
-                               S.get("canon_glossary"), S.get("canon_locks"))
+                               _glossary_text(), S.get("canon_locks"))
 
 
 def _prior_text(ep, rating="15금"):
@@ -1484,6 +1519,7 @@ def build_project_snapshot():
     snapshot = {"version": "wuxia-1.0", "saved_at": datetime.now().isoformat()}
     for k in PROJECT_KEYS:
         snapshot[k] = st.session_state.get(k)
+    snapshot["canon_glossary"] = _glossary_text()     # v2.29.0 — 엔진이 덧붙인 줄까지 저장
     return snapshot
 
 
@@ -1651,7 +1687,7 @@ def _continuity_for(ep, rating):
         _ledger(), ep, prev_ending=_prev_ending(ep, rating),
         locks=st.session_state.get("canon_locks") or "", overused=_overused(ep, rating),
         minor_names=st.session_state.get("minor_names") or {},
-        glossary=st.session_state.get("canon_glossary") or "",
+        glossary=_glossary_text(),
         roster_gaps=roster_gaps(_ledger(), _char_names() + list((st.session_state.get("minor_names") or {}).values()),
                                 ep - 1),
     ) + ("\n\n" + build_hook_block(st.session_state.get("hook_schedule") or [], ep)
@@ -1831,6 +1867,7 @@ def _extract_ledger(ep, text):
         led = dict(_ledger())
         led[ep] = p
         st.session_state.continuity_ledger = led
+        _glossary_absorb(ep, p)            # v2.29.0 — 새 용어를 사전에 덧붙인다
         return p
     return None
 
@@ -1971,7 +2008,7 @@ def _judge_episode(ep, text, platform, rating="15금"):
     S = st.session_state
     cc = S.concept_card
     canon = "\n\n".join(x for x in (_effective_direction(), build_world_bible_block(cc),
-                                     (S.get("canon_locks") or ""), (S.get("canon_glossary") or ""))
+                                     (S.get("canon_locks") or ""), _glossary_text())
                           if x and x.strip())
     prev_hook = _prev_ending(ep, rating, 1000)          # v2.15.0 C2
     done = ledger_done_text(_ledger(), ep)              # v2.15.0 R1
@@ -1992,7 +2029,7 @@ def _judge_episode(ep, text, platform, rating="15금"):
         cc, platform, S.episode_plots.get(ep),
         hanja_terms=_hanja_terms(), prior_text=_prior_text(ep, rating),   # v2.27.0
         has_prev_hook=bool(prev_hook), has_ledger=bool(done),
-        symbol_rules=parse_symbol_rules(S.get("canon_glossary") or ""),
+        symbol_rules=parse_symbol_rules(_glossary_text()),
         hook_ids=_hk_ids,
     )
     S.standard_results[ep] = r
@@ -4398,8 +4435,21 @@ with tab3:
                 st.markdown("**📚 세계관 사전** — 무공·무기·고유명사의 정의와 한자 표기, 호칭, 상징 오브젝트의 반응 조건. "
                             "여기 적은 확정본이 매 회차 집필·판정에 들어갑니다. "
                             "상징 오브젝트는 `@상징 구슬 | 조건: 물리적 타격을 흡수할 때만 반응 | 회차당 2` 형식으로 적습니다.")
+                _glossary_flush()      # v2.29.0 — 엔진이 덧붙인 줄을 칸에 옮긴다 (입력 칸을 그리기 전)
+                _gl_last = st.session_state.get("_glossary_added_last")
+                if _gl_last and _gl_last.get("lines"):
+                    with st.expander(f"엔진이 EP{_gl_last['ep']}에서 사전에 덧붙인 {len(_gl_last['lines'])}줄 — 틀리면 아래 칸에서 고치세요"):
+                        st.code("\n".join(_gl_last["lines"]), language=None)
                 _gl_c1, _gl_c2 = st.columns([3, 1])
                 with _gl_c2:
+                    if (st.session_state.get("canon_glossary") or "").strip():
+                        _gl_title = re.sub(r'[\\/:*?"<>|]', "", str((st.session_state.concept_card or {}).get("title") or "작품")).strip() or "작품"
+                        st.download_button(
+                            "📚 용어사전 DOCX", key="glossary_docx", width="stretch",
+                            data=build_glossary_docx(st.session_state.get("canon_glossary") or "", _gl_title,
+                                                     datetime.now().strftime("%Y.%m.%d %H:%M")),
+                            file_name=f"{_gl_title}_용어사전_{datetime.now().strftime('%Y%m%d_%H%M')}.docx",
+                            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
                     if st.button("대장에서 초안 만들기", key="glossary_draft", width="stretch",
                                  disabled=not _ledger()):
                         _draft = build_glossary_draft(_ledger(), st.session_state.concept_card)

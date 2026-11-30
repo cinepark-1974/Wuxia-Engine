@@ -1,10 +1,14 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.28.2 — prompt.py
+👖 BLUE JEANS WUXIA ENGINE v2.29.0 — prompt.py
 무협 웹소설 집필 Rule Pack
 정통 무협 축(세계관·문파·한자) + 판타지 무협 축(회귀·전생·시스템·빙의·학원)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.29.0 (2026-12-01) — 📚 용어사전이 엔진에 실린다
+  · glossary_append_from_ledger(): 회차를 쓸 때마다 대장의 '설정(facts)'에서 사전에 없는 용어를 뽑아 사전 끝 '[원고에서 생긴 것]'에 덧붙인다 (LLM 호출 없음)
+  · 대장 추출: 본문에 한자가 병기된 용어는 subject에 '한글(漢字)' 그대로 적게 함
+  · 집필에 들어가는 사전 길이 한도 6,000 → 9,000자
 v2.28.2 (2026-11-30) — 다운로드 파일 이름에 생성 날짜·시각 (main.py, 룰 변경 없음)
 v2.28.1 (2026-11-30) — 기획서 보강 원칙으로 수정: 있는 것은 지키고, 빈 곳은 기획서 재료로 채우고, 본질은 건드리지 않고, 채운 것은 (엔진 보강) 표시
 v2.28.0 (2026-11-30) — 기획서 충실 원칙: SYSTEM_PROMPT 최우선 항목 (기획서에 없는 결핍·규칙·사건을 지어내지 않는다, 빈 곳은 [미정], 더했으면 (엔진 추가) 표시)
@@ -419,8 +423,8 @@ import re  # v2.11.0 — 정본 기획서 표시 인식
 # Engine Metadata
 # ═══════════════════════════════════════════════════
 
-ENGINE_VERSION = "v2.28.2"
-ENGINE_BUILD_DATE = "2026-11-30"
+ENGINE_VERSION = "v2.29.0"
+ENGINE_BUILD_DATE = "2026-12-01"
 
 # ═══════════════════════════════════════════════════
 # SYSTEM PROMPT — 무협 웹소설 작가 페르소나
@@ -7541,7 +7545,7 @@ def build_ledger_extract_prompt(episode_text, ep_number):
   "demos": ["이 화에서 보여 준 시연·대련·무공 공개 (누가 무엇을)"],
   "hooks_opened": [{{"hook": "이 화가 걸어 둔 약속·위협·예고 (예: 내일 새벽 7시 본관 앞)", "next": "다음에 벌어져야 할 일"}}],
   "hooks_closed": ["이 화에서 회수한 이전 회차의 약속·위협"],
-  "facts": [{{"subject": "무기·초식·제도·관계·'처음' 사건 이름", "fact": "본문이 정한 정의·사실"}}],
+  "facts": [{{"subject": "무기·초식·제도·규칙·관계·'처음' 사건 이름 (본문에 한자가 병기되어 있으면 '한글(漢字)' 그대로)", "fact": "본문이 정한 정의·원리·사실"}}],
   "speech": [{{"pair": "말하는 사람→듣는 사람", "level": "반말 또는 존댓말", "trigger": "이 화에서 바뀌었다면 바뀐 계기 (아니면 \"\")"}}],
   "titles": [{{"speaker": "", "target": "", "title": "부르는 호칭"}}],
   "world_explained": ["서술로 설명한 세계관 항목 (학교 제도·대회·세력 등)"],
@@ -7582,7 +7586,7 @@ def build_continuity_block(ledger, ep_number, prev_ending="", locks="", overused
         parts += ["### 작가 설정 잠금 — 최우선, 바꾸지 말 것", locks.strip()]
     if (glossary or "").strip():
         parts += ["### 📚 세계관 사전 — 무공·무기·고유명사 정의와 한자 표기, 상징 오브젝트 반응 조건 (이대로만 쓴다)",
-                  glossary.strip()[:6000]]
+                  glossary.strip()[:9000]]
     if minor_names:
         parts += [minor_names_block(minor_names)]
     st_txt = ledger_state_text(ledger, ep_number, for_writer=True)
@@ -7889,6 +7893,42 @@ def ledger_state_text(ledger, ep_number, for_writer=False):
             parts += ["### 말투 관계표", *[f"- {k}: {lv} (EP{e}부터{' · 계기: ' + tg if tg else ''})"
                                          for k, (e, lv, tg) in list(sp.items())[:30]]]
     return "\n".join(parts)
+
+
+GLOSSARY_AUTO_HEADER = "[원고에서 생긴 것 — 엔진이 회차를 쓰며 덧붙임. 틀린 줄은 고치거나 지우세요]"
+
+
+def _gloss_key(s):
+    """사전 대조용 열쇠 — 괄호(한자·설명)와 공백·기호를 뗀 한글 이름."""
+    s = re.sub(r"[\(（\[].*?[\)）\]]", "", str(s or ""))
+    return re.sub(r"[\s·'\"‘’“”『』「」<>《》\-:：,，.]", "", s)
+
+
+def glossary_append_from_ledger(glossary, ledger_entry, ep_number, limit=12):
+    """v2.29.0 — 대장 한 회분의 '설정(facts)'에서 사전에 없는 용어를 사전 끝에 덧붙인다. LLM을 쓰지 않는다.
+
+    이미 사전에 있는 이름(괄호·공백을 뗀 한글 이름이 사전 본문에 들어 있음)은 건너뛴다.
+    반환: (새 사전 텍스트, 덧붙인 줄 목록)
+    """
+    text = (glossary or "").rstrip()
+    have = _gloss_key(text)
+    added = []
+    for f in ((ledger_entry or {}).get("facts") or []):
+        if not isinstance(f, dict):
+            continue
+        subj, fact = str(f.get("subject") or "").strip(), str(f.get("fact") or "").strip()
+        key = _gloss_key(subj)
+        if len(key) < 2 or not fact or key in have:
+            continue
+        added.append(f"- {subj}: {fact} (원고 {int(ep_number)}화)")
+        have += key
+        if len(added) >= limit:
+            break
+    if not added:
+        return (glossary or ""), []
+    if GLOSSARY_AUTO_HEADER not in text:
+        text = (text + "\n\n" if text else "") + GLOSSARY_AUTO_HEADER
+    return text + "\n" + "\n".join(added), added
 
 
 def build_glossary_draft(ledger, concept_card=None):
