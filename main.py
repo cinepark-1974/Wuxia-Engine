@@ -1,9 +1,10 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.23.2 — main.py
+👖 BLUE JEANS WUXIA ENGINE v2.23.3 — main.py
 무협 웹소설 집필 엔진 (Streamlit Cloud 배포용)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.23.3 (2026-11-30) — 🧩 미정 해결: 지금 할 일 안내·질문 번호·채택 완료 안내, 현황판에 채택 대기 우선 표시
 v2.23.2 (2026-11-30) — 🧩 미정 해결: 작가가 적은 질문을 자동 포함 (multiselect 기본값이 갱신되지 않아 0건으로 잡히던 문제)
 v2.23.1 (2026-11-30) — 떡밥 스케줄 표 붙여넣기 불러오기 (id | 질문 | 설치 | 중간 공개 | 회수 | 회수 방식)
 v2.23.0 (2026-11-24) — 🪝 떡밥 스케줄 (1화 몰빵 · N화마다 회수)
@@ -1640,6 +1641,7 @@ def _adopt_proposal(item, opt):
     props = dict(S.get("open_item_proposals") or {})
     props.pop(item, None)
     S.open_item_proposals = props
+    S["_adopted_log"] = list(S.get("_adopted_log") or []) + [str(opt.get("title", ""))[:40]]
     autosave_project("미정 항목 채택")
 
 
@@ -2318,6 +2320,9 @@ def _render_work_board():
 
         # 다음 할 일
         steps = []
+        if S.get("open_item_proposals"):
+            steps.append(f"🧩 엔진 제안 {len(S['open_item_proposals'])}건이 기다립니다 — STEP 2 🧩 미정 해결에서 "
+                         "질문마다 안 하나를 골라 [안 N 채택] 누르기")
         if dirty:
             steps.append("위 💾 백업 JSON 받기")
         if not cc:
@@ -3198,8 +3203,21 @@ with tab2:
             if st.button(f"🧩 {len(_pick)}건 제안 받기", type="primary", disabled=not _pick, key="open_go"):
                 _resolve_open_items(_pick, use_search=_srch)
                 st.rerun()
-            for _it, _pv in list(_props.items()):
-                st.markdown(f"---\n**{_it}**  ·  {_pv.get('at', '')}" + ("  ·  🔎 검색 사용" if _pv.get("searched") else ""))
+            # v2.23.3 — 지금 할 일 안내
+            _adopted_now = st.session_state.get("_adopted_log") or []
+            if _props:
+                st.info(f"**지금 할 일 — 질문 {len(_props)}개가 남았습니다.**\n\n"
+                        "1. 질문마다 안 1·2·3을 읽습니다. ⭐ 표시가 엔진 추천입니다.\n"
+                        "2. 마음에 드는 안 아래의 **[안 N 채택]** 버튼을 누릅니다. 질문당 하나만 고릅니다.\n"
+                        "3. 고를 안이 없으면 **[다시 제안]**(새 안 3개) 또는 **[이 항목 버리기]**를 누릅니다.\n\n"
+                        "채택하면 그 질문은 목록에서 사라지고, 고른 안은 STEP 3 → 🧾 연속성 대장 · 연재 점검 → '작가 설정 잠금' 칸에 한 줄로 자동으로 들어갑니다. 직접 옮겨 적으실 필요가 없습니다.")
+            elif _adopted_now:
+                st.success(f"**채택 {len(_adopted_now)}개 완료.** 작가 설정 잠금에 들어갔습니다: "
+                           + " / ".join(_adopted_now[-5:])
+                           + "\n\n**다음 할 일:** 남은 질문이 있으면 위 칸을 비우고 다음 질문을 붙여 넣어 다시 받습니다. "
+                             "없으면 아래 🪝 떡밥 스케줄로 넘어갑니다.")
+            for _qi, (_it, _pv) in enumerate(list(_props.items()), 1):
+                st.markdown(f"---\n**질문 {_qi}/{len(_props)} · {_it}**  ·  {_pv.get('at', '')}" + ("  ·  🔎 검색 사용" if _pv.get("searched") else ""))
                 _opts = _pv.get("options") or []
                 for _j, _o in enumerate(_opts):
                     _rec = " ⭐ 엔진 추천" if _j == _pv.get("recommend", 0) else ""
