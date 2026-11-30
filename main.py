@@ -1,9 +1,10 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.26.0 — main.py
+👖 BLUE JEANS WUXIA ENGINE v2.26.1 — main.py
 무협 웹소설 집필 엔진 (Streamlit Cloud 배포용)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.26.1 (2026-11-30) — Core Arc 새로 생성: 작가 설정 잠금을 최우선으로 주입(이전에는 빠져 있었음), '구성부터 다시' 체크 시 예전 원고 발췌를 참고하지 않음
 v2.26.0 (2026-11-30) — UI: 현황판 '지금 할 일'을 하나만 크게 표시(나머지는 접음), 미정 N건 알림 제거
 v2.25.1 (2026-11-30) — 몰아쓰기: 본문이 문장 중간에서 끊기면(길이 한도·미완 문장) 다시 쓰고, 그래도 끊기면 저장하지 않고 오류로 표시
 v2.25.0 (2026-11-30) — 1화 위기 선행형 규칙·기준표 O1 강화 (prompt.py)
@@ -3727,12 +3728,18 @@ with tab2:
 
             def _core_generate(from_scratch):
                 _cc = st.session_state.concept_card
+                # v2.26.1 — 작가 설정 잠금을 설계에 최우선으로 넣는다. '구성부터 다시'면 예전 원고는 참고하지 않는다.
+                _locks = (st.session_state.get("canon_locks") or "").strip()
+                _pn = (st.session_state.producer_note or "")
+                if _locks:
+                    _pn = (_pn + "\n\n[작가 확정 사항 — 최우선. 기획서·예전 원고와 다르면 이쪽을 따른다]\n" + _locks).strip()
+                _fresh = bool(st.session_state.get("core_fresh", True))
                 _common = dict(
                     core_eps=core_eps,
-                    producer_note=st.session_state.producer_note,
+                    producer_note=_pn,
                     storyline_acts=st.session_state.storyline_acts,
                     martial_bible=st.session_state.martial_bible,
-                    canon_excerpt=build_canon_excerpt(_canon_episodes()),  # v2.10.0
+                    canon_excerpt="" if _fresh else build_canon_excerpt(_canon_episodes()),  # v2.10.0
                     hook_text=hook_schedule_text(st.session_state.get("hook_schedule") or []),  # v2.23.0
                 )
                 _n = generate_arc_chunked(
@@ -3748,6 +3755,10 @@ with tab2:
                 if _n:
                     _stamp("core_arc")  # v2.10.0 기획서 버전 기록
 
+            st.checkbox("구성부터 다시 — 예전 원고를 참고하지 않고, 작가 설정 잠금과 떡밥 스케줄만 따라 설계한다",
+                        value=True, key="core_fresh")
+            with st.expander("이 설계가 따를 작가 설정 잠금 보기", expanded=False):
+                st.text((st.session_state.get("canon_locks") or "(없음)"))
             _cb1, _cb2 = st.columns(2)
             with _cb1:
                 if st.button("🎬 Core Arc 새로 생성", width="stretch", key="core_new"):
