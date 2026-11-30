@@ -1,9 +1,10 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.25.1 — main.py
+👖 BLUE JEANS WUXIA ENGINE v2.26.0 — main.py
 무협 웹소설 집필 엔진 (Streamlit Cloud 배포용)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.26.0 (2026-11-30) — UI: 현황판 '지금 할 일'을 하나만 크게 표시(나머지는 접음), 미정 N건 알림 제거
 v2.25.1 (2026-11-30) — 몰아쓰기: 본문이 문장 중간에서 끊기면(길이 한도·미완 문장) 다시 쓰고, 그래도 끊기면 저장하지 않고 오류로 표시
 v2.25.0 (2026-11-30) — 1화 위기 선행형 규칙·기준표 O1 강화 (prompt.py)
 v2.24.0 (2026-11-30) — 비용 절감
@@ -2463,11 +2464,6 @@ def _render_work_board():
                 _hiss = hook_schedule_check(S.get("hook_schedule"), core_n or 50, S.get("hook_block") or 5)
                 if _hiss:
                     steps.append(f"떡밥 스케줄 점검 {len(_hiss)}건 — " + _hiss[0])
-            _opn = collect_open_items(cc, S.get("core_arc"), S.get("resolved_items"))
-            if _opn or S.get("open_item_proposals"):
-                steps.append(f"미정 {len(_opn)}건" + (f" · 채택 대기 제안 {len(S.get('open_item_proposals') or {})}건"
-                                                     if S.get("open_item_proposals") else "")
-                             + " — STEP 2 🧩 미정 해결에서 엔진 제안을 받고 고르기")
             if done and not (S.get("canon_glossary") or "").strip():
                 steps.append("📚 세계관 사전 확정 — 🧾 연속성 대장 칸에서 '대장에서 초안 만들기' 후 ⚠ 항목을 하나로 고치기")
             if under:
@@ -2482,8 +2478,12 @@ def _render_work_board():
                 steps.append(f"STEP 3 ⚡ 몰아쓰기 — 시작 EP{n_cont + 1}")
             else:
                 steps.append("50화 완주 — 📄 전체 원고 DOCX 받기")
+        # v2.26.0 — 지금 할 일은 하나만 크게. 나머지는 접어 둔다.
         if steps:
-            st.markdown("**다음 할 일**\n" + "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1)))
+            st.info(f"### 👉 지금 할 일\n**{steps[0]}**")
+            if len(steps) > 1:
+                with st.expander(f"그다음 할 일 {len(steps) - 1}개", expanded=False):
+                    st.markdown("\n".join(f"{i}. {x}" for i, x in enumerate(steps[1:], 2)))
 
     # 새로고침·창 닫기 경고 — 백업 안 된 변경이 있거나 작업이 돌고 있을 때만
     _need_guard = "true" if (dirty or active) else "false"
