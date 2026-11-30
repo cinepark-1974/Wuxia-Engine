@@ -1,10 +1,11 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.23.5 — prompt.py
+👖 BLUE JEANS WUXIA ENGINE v2.23.6 — prompt.py
 무협 웹소설 집필 Rule Pack
 정통 무협 축(세계관·문파·한자) + 판타지 무협 축(회귀·전생·시스템·빙의·학원)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.23.6 (2026-11-30) — 🧩 재시도 (main.py, 룰 변경 없음)
 v2.23.5 (2026-11-30) — 재설계 입력 JSON 저장 (main.py, 룰 변경 없음)
 v2.23.4 (2026-11-30) — 🧩 중복 질문 제외 (main.py, 룰 변경 없음)
 v2.23.3 (2026-11-30) — 🧩 미정 해결 안내 문구 (main.py, 룰 변경 없음)
@@ -402,7 +403,7 @@ import re  # v2.11.0 — 정본 기획서 표시 인식
 # Engine Metadata
 # ═══════════════════════════════════════════════════
 
-ENGINE_VERSION = "v2.23.5"
+ENGINE_VERSION = "v2.23.6"
 ENGINE_BUILD_DATE = "2026-11-30"
 
 # ═══════════════════════════════════════════════════

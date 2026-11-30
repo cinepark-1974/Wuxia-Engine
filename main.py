@@ -1,9 +1,10 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.23.5 — main.py
+👖 BLUE JEANS WUXIA ENGINE v2.23.6 — main.py
 무협 웹소설 집필 엔진 (Streamlit Cloud 배포용)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.23.6 (2026-11-30) — 🧩 검색 응답을 못 읽으면 검색 없이 한 번 더 시도
 v2.23.5 (2026-11-30) — 구간 재설계 입력(시작·끝·메모·유지 비트)을 백업 JSON에 저장·복원
 v2.23.4 (2026-11-30) — 🧩 미정 해결: 이미 채택했거나 제안 대기 중인 질문은 다시 보내지 않음 (중복 제안·크레딧 낭비 방지)
 v2.23.3 (2026-11-30) — 🧩 미정 해결: 지금 할 일 안내·질문 번호·채택 완료 안내, 현황판에 채택 대기 우선 표시
@@ -1606,6 +1607,11 @@ def _resolve_open_items(items, use_search=True):
         else:
             raw, srcs, used = call_claude_opus(prompt, max_tokens=MAX_TOKENS_STRUCTURE), [], False
         d = safe_json(raw)
+        if not (isinstance(d, dict) and d.get("options")) and use_search:
+            # v2.23.6 — 검색 응답을 못 읽으면 검색 없이 한 번 더
+            prog.progress(i / max(1, len(items)), text=f"{i + 1}/{len(items)} — 다시 시도(검색 없이)")
+            raw, srcs, used = call_claude_opus(prompt, max_tokens=MAX_TOKENS_STRUCTURE), [], False
+            d = safe_json(raw)
         if isinstance(d, dict) and d.get("options"):
             props[it] = {"options": [o for o in d["options"] if isinstance(o, dict)][:3],
                          "recommend": d.get("recommend", 0), "research_notes": d.get("research_notes") or [],
