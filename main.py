@@ -1,9 +1,10 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.23.3 — main.py
+👖 BLUE JEANS WUXIA ENGINE v2.23.4 — main.py
 무협 웹소설 집필 엔진 (Streamlit Cloud 배포용)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.23.4 (2026-11-30) — 🧩 미정 해결: 이미 채택했거나 제안 대기 중인 질문은 다시 보내지 않음 (중복 제안·크레딧 낭비 방지)
 v2.23.3 (2026-11-30) — 🧩 미정 해결: 지금 할 일 안내·질문 번호·채택 완료 안내, 현황판에 채택 대기 우선 표시
 v2.23.2 (2026-11-30) — 🧩 미정 해결: 작가가 적은 질문을 자동 포함 (multiselect 기본값이 갱신되지 않아 0건으로 잡히던 문제)
 v2.23.1 (2026-11-30) — 떡밥 스케줄 표 붙여넣기 불러오기 (id | 질문 | 설치 | 중간 공개 | 회수 | 회수 방식)
@@ -3188,6 +3189,11 @@ with tab2:
                          placeholder="교내 선발대회 준결승에서 지훈이 주미를 치지 않고 이기는 구체적 방법\n"
                                      "천하대회 본선에 나올 다른 학교 대표 4~6명 (학교·무공·약점)")
             _custom = [x.strip(" -·") for x in (st.session_state.get("open_items_custom") or "").splitlines() if x.strip()]
+            _done_q = set(st.session_state.get("resolved_items") or []) | set(_props)
+            _skipped = [x for x in _custom if x in _done_q]
+            _custom = [x for x in _custom if x not in _done_q]
+            if _skipped:
+                st.caption(f"이미 채택했거나 제안을 받은 질문 {len(_skipped)}개는 다시 보내지 않습니다. 칸에서 지우셔도 됩니다.")
             if len(_custom) > 5:
                 st.warning(f"한 번에 5개까지 풉니다. 적힌 {len(_custom)}개 중 앞 5개만 보냅니다. 나머지는 다음 차례에 넣어 주십시오.")
             _custom = _custom[:5]
@@ -3218,6 +3224,9 @@ with tab2:
                              "없으면 아래 🪝 떡밥 스케줄로 넘어갑니다.")
             for _qi, (_it, _pv) in enumerate(list(_props.items()), 1):
                 st.markdown(f"---\n**질문 {_qi}/{len(_props)} · {_it}**  ·  {_pv.get('at', '')}" + ("  ·  🔎 검색 사용" if _pv.get("searched") else ""))
+                if _it in (st.session_state.get("resolved_items") or []):
+                    st.warning("✅ 이 질문은 이미 안 하나를 채택했습니다. 또 채택하면 잠금에 한 줄이 더 들어갑니다. "
+                               "필요 없으면 맨 아래 [이 항목 버리기]를 누르십시오.")
                 _opts = _pv.get("options") or []
                 for _j, _o in enumerate(_opts):
                     _rec = " ⭐ 엔진 추천" if _j == _pv.get("recommend", 0) else ""
