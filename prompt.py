@@ -1,10 +1,11 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.23.7 — prompt.py
+👖 BLUE JEANS WUXIA ENGINE v2.24.0 — prompt.py
 무협 웹소설 집필 Rule Pack
 정통 무협 축(세계관·문파·한자) + 판타지 무협 축(회귀·전생·시스템·빙의·학원)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.24.0 (2026-11-30) — 본문 집필 프롬프트를 공통 자료(캐시) + 회차 자료로 재배열 (<<<CACHE>>> 구분자)
 v2.23.7 (2026-11-30) — 낱말 일괄 바꾸기 (main.py, 룰 변경 없음)
 v2.23.6 (2026-11-30) — 🧩 재시도 (main.py, 룰 변경 없음)
 v2.23.5 (2026-11-30) — 재설계 입력 JSON 저장 (main.py, 룰 변경 없음)
@@ -404,7 +405,7 @@ import re  # v2.11.0 — 정본 기획서 표시 인식
 # Engine Metadata
 # ═══════════════════════════════════════════════════
 
-ENGINE_VERSION = "v2.23.7"
+ENGINE_VERSION = "v2.24.0"
 ENGINE_BUILD_DATE = "2026-11-30"
 
 # ═══════════════════════════════════════════════════
@@ -5397,28 +5398,13 @@ def build_episode_write_prompt(episode_plot, characters, style_dna,
         martial_bible=martial_bible
     )
 
-    return f"""{_pn_block(producer_note)}
+    # v2.24.0 — 매 회차 같은 부분(설정집·규칙)을 앞에 두고 <<<CACHE>>>로 끊는다 → 두 번째 호출부터 캐시값(5%)
+    return f"""# 집필 공통 자료 (모든 회차 동일)
 
-# EP{ep_number} 본문 집필
-
-## 플롯
-{episode_plot}
-
-## 캐릭터 바이블 (이번 화 등장)
+## 캐릭터 바이블
 {characters}
 
-## 직업 디테일 (자동 주입)
-{profession_blocks}
-
-{build_world_type_block(concept_card, ep_number)}
-
-{build_narrative_device_block(concept_card, ep_number)}
-
 {build_author_direction_block(_concept_as_dict(concept_card).get("author_direction", ""))}
-
-{world_block}
-
-{martial_block}
 
 {formula_block}
 
@@ -5443,12 +5429,6 @@ def build_episode_write_prompt(episode_plot, characters, style_dna,
 
 {CLIFFHANGER_SUBJECT_RULE}
 
-{EP1_OPENING_SPEC if ep_number in (1, 2) else ""}
-
-{build_opening_density_spec(concept_card, ep_number)}
-
-{build_density_override_block(concept_card, ep_number)}
-
 {_rating_block(rating)}
 
 {_style_block(style_dna, "중")}
@@ -5456,6 +5436,30 @@ def build_episode_write_prompt(episode_plot, characters, style_dna,
 {FICTION_FRAME_DECLARATION}
 
 {ABSOLUTE_LIMITS}
+<<<CACHE>>>
+{_pn_block(producer_note)}
+
+# EP{ep_number} 본문 집필
+
+## 플롯
+{episode_plot}
+
+## 직업 디테일 (자동 주입)
+{profession_blocks}
+
+{build_world_type_block(concept_card, ep_number)}
+
+{build_narrative_device_block(concept_card, ep_number)}
+
+{world_block}
+
+{martial_block}
+
+{EP1_OPENING_SPEC if ep_number in (1, 2) else ""}
+
+{build_opening_density_spec(concept_card, ep_number)}
+
+{build_density_override_block(concept_card, ep_number)}
 
 ## 집필 지시
 - 분량: {target_len}자 (±300자)

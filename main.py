@@ -1,9 +1,14 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.23.7 — main.py
+👖 BLUE JEANS WUXIA ENGINE v2.24.0 — main.py
 무협 웹소설 집필 엔진 (Streamlit Cloud 배포용)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.24.0 (2026-11-30) — 비용 절감
+  · 생각 강도: Opus high→medium, Sonnet medium→low (생각 토큰은 출력 단가로 청구)
+  · 프롬프트 캐싱(1시간): 본문 집필 프롬프트의 공통 자료(캐릭터 바이블·규칙 약 3.7만 자)를 앞에 두고 캐시 → 두 번째 회차부터 그 부분은 5%
+  · 몰아쓰기 '기준 미달이면 보정 1회' 기본 끔
+  · 💵 API 사용 기록: 호출마다 실제 토큰·추정 비용을 현황판에 표시 (백업 JSON에 저장)
 v2.23.7 (2026-11-30) — 🔤 낱말 일괄 바꾸기 (설계 전체, 선택 시 원고까지 · 작가 클릭으로만)
 v2.23.6 (2026-11-30) — 🧩 검색 응답을 못 읽으면 검색 없이 한 번 더 시도
 v2.23.5 (2026-11-30) — 구간 재설계 입력(시작·끝·메모·유지 비트)을 백업 JSON에 저장·복원
@@ -806,12 +811,39 @@ MAX_TOKENS_ANALYSIS = 16000
 MAX_TOKENS_SMALL = 8000
 # effort — 집필은 high, 구조 추출·검수는 medium. output_config는 extra_body로 보낸다
 #   (SDK 버전과 무관하게 동작)
-MODEL_EFFORT = {MODEL_OPUS: "high", MODEL_SONNET: "medium"}
+MODEL_EFFORT = {MODEL_OPUS: "medium", MODEL_SONNET: "low"}   # v2.24.0 — 비용 절감 (high는 생각 토큰이 출력값으로 크게 붙음)
+
+
+# v2.24.0 — 호출별 사용량·비용 기록 (단가: 100만 토큰당 USD, 2026-11 Claude 가격표 기준)
+PRICE = {MODEL_OPUS: {"in": 4.0, "out": 20.0, "cr": 0.20, "cw": 8.0},      # cw = 1시간 캐시 쓰기
+         MODEL_SONNET: {"in": 2.0, "out": 10.0, "cr": 0.10, "cw": 4.0}}
+WEB_SEARCH_USD = 0.01
+
+
+def _log_usage(model, usage, label=""):
+    try:
+        S = st.session_state
+        g = lambda k: int(getattr(usage, k, 0) or 0)
+        inp, out, cr, cw = g("input_tokens"), g("output_tokens"), g("cache_read_input_tokens"), g("cache_creation_input_tokens")
+        srv = getattr(usage, "server_tool_use", None)
+        ws = int(getattr(srv, "web_search_requests", 0) or 0) if srv else 0
+        pr = PRICE.get(model, PRICE[MODEL_OPUS])
+        usd = (inp * pr["in"] + out * pr["out"] + cr * pr["cr"] + cw * pr["cw"]) / 1e6 + ws * WEB_SEARCH_USD
+        log = list(S.get("api_usage") or [])
+        log.append({"at": datetime.now().strftime("%m-%d %H:%M:%S"), "model": "Opus" if model == MODEL_OPUS else "Sonnet",
+                    "label": label or S.get("_usage_label", ""), "in": inp, "out": out, "cache_read": cr,
+                    "cache_write": cw, "search": ws, "usd": round(usd, 4)})
+        S.api_usage = log[-2000:]
+    except Exception:
+        pass
 
 
 @st.cache_resource
 def get_client():
     return anthropic.Anthropic(api_key=st.secrets["ANTHROPIC_API_KEY"])
+
+
+CACHE_MARK = "<<<CACHE>>>"
 
 
 def call_claude(prompt, max_tokens=MAX_TOKENS_STRUCTURE, model=None, system=None):
@@ -821,11 +853,18 @@ def call_claude(prompt, max_tokens=MAX_TOKENS_STRUCTURE, model=None, system=None
         system = SYSTEM_PROMPT
     client = get_client()
     full = []
+    # v2.24.0 — 프롬프트 캐싱: '<<<CACHE>>>' 앞부분(매번 같은 설정집)은 캐시에 두고 다시 읽을 때 5%만 낸다
+    if CACHE_MARK in prompt:
+        _head, _tail = prompt.split(CACHE_MARK, 1)
+        content = [{"type": "text", "text": _head, "cache_control": {"type": "ephemeral", "ttl": "1h"}},
+                   {"type": "text", "text": _tail or " "}]
+    else:
+        content = prompt
     kwargs = dict(
         model=model,
         max_tokens=max_tokens,
-        system=system,
-        messages=[{"role": "user", "content": prompt}],
+        system=[{"type": "text", "text": system}],
+        messages=[{"role": "user", "content": content}],
     )
     effort = MODEL_EFFORT.get(model)
     if effort:
@@ -836,6 +875,7 @@ def call_claude(prompt, max_tokens=MAX_TOKENS_STRUCTURE, model=None, system=None
             full.append(text)
         try:
             _final = stream.get_final_message()
+            _log_usage(model, getattr(_final, "usage", None))
             if getattr(_final, "stop_reason", "") == "max_tokens":
                 st.warning(
                     f"⚠️ 응답이 길이 한도({max_tokens:,} 토큰)에서 잘렸습니다. "
@@ -858,6 +898,7 @@ def call_claude_research(prompt, max_tokens=MAX_TOKENS_STRUCTURE, model=None, ma
     """
     model = model or MODEL_OPUS
     client = get_client()
+    prompt = prompt.replace(CACHE_MARK, "")
     messages = [{"role": "user", "content": prompt}]
     tools = [{"type": "web_search_20250305", "name": "web_search", "max_uses": int(max_searches)}]
     texts, sources, used = [], [], False
@@ -868,6 +909,7 @@ def call_claude_research(prompt, max_tokens=MAX_TOKENS_STRUCTURE, model=None, ma
             if effort:
                 kw["extra_body"] = {"output_config": {"effort": effort}}
             resp = client.messages.create(**kw)
+            _log_usage(model, getattr(resp, "usage", None))
             for b in (resp.content or []):
                 bt = getattr(b, "type", "")
                 if bt == "text":
@@ -1261,7 +1303,8 @@ PROJECT_KEYS = [
     "resolved_items",
     "hook_schedule",                    # v2.23.0
     "hook_block",
-    "rev_start", "rev_end", "rev_notes", "rev_locks",   # v2.23.5 — 구간 재설계 입력도 JSON에 담기
+    "rev_start", "rev_end", "rev_notes", "rev_locks",   # v2.23.5
+    "api_usage",                                        # v2.24.0 — 구간 재설계 입력도 JSON에 담기
     # v2.12.0: 기준표 판정 · 기준점 원고
     "standard_results", "benchmarks", "benchmark_results",
 ]
@@ -1774,6 +1817,7 @@ def write_episode_pipeline(ep, target_arc, arc_source, rating, platform, judge=T
                 S.episode_summaries[p] = call_claude(
                     build_episode_summary_prompt(_slot0[p], p), max_tokens=MAX_TOKENS_SMALL,
                 )
+        S["_usage_label"] = f"EP{ep} 몰아쓰기"   # v2.24.0
         # ① 플롯
         if ep not in S.episode_plots:
             ep_arc = next((e for e in target_arc if e.get("ep") == ep), {})
@@ -2184,7 +2228,7 @@ with st.expander("💾 프로젝트 저장 / 불러오기", expanded=False):
             data=snapshot_json.encode("utf-8"),
             file_name=f"{safe_title}_{datetime.now().strftime('%Y%m%d_%H%M')}.json",
             mime="application/json",
-            use_container_width=True,
+            width="stretch",
             on_click=_mark_backup,     # v2.18.0
         )
     with col_b:
@@ -2236,7 +2280,7 @@ with st.expander("💾 프로젝트 저장 / 불러오기", expanded=False):
         )
         _asc1, _asc2 = st.columns(2)
         with _asc1:
-            if st.button("↩ 이 자동 저장본으로 되돌리기", use_container_width=True, key="autosave_restore"):
+            if st.button("↩ 이 자동 저장본으로 되돌리기", width="stretch", key="autosave_restore"):
                 try:
                     with open(_as_list[_as_pick]["path"], encoding="utf-8") as _fh:
                         if restore_project_snapshot(json.load(_fh)):
@@ -2252,7 +2296,7 @@ with st.expander("💾 프로젝트 저장 / 불러오기", expanded=False):
                 with open(_as_list[_as_pick]["path"], "rb") as _fh:
                     st.download_button("📥 이 자동 저장본 내려받기 (.json)", data=_fh.read(),
                                        file_name=_as_list[_as_pick]["file"], mime="application/json",
-                                       use_container_width=True, key="autosave_dl")
+                                       width="stretch", key="autosave_dl")
             except OSError:
                 pass
 
@@ -2264,7 +2308,7 @@ if not st.session_state.get("concept_card") and not st.session_state.get("core_a
             st.warning(f"🕘 이전 작업이 남아 있습니다 — {_as_top[0]['at']} · {_as_top[0]['title']} · "
                        f"Core {_as_top[0]['core']}화 · 본문 {_as_top[0]['eps']}화"
                        + (f" · {_as_top[0]['reason']}" if _as_top[0].get('reason') else ""))
-            if st.button("↩ 가장 최근 자동 저장본 불러오기", type="primary", use_container_width=True,
+            if st.button("↩ 가장 최근 자동 저장본 불러오기", type="primary", width="stretch",
                          key="autosave_quick_restore"):   # v2.18.0 — 한 번에 되살리기
                 try:
                     with open(_as_top[0]["path"], encoding="utf-8") as _fh:
@@ -2333,7 +2377,7 @@ def _render_work_board():
                 "💾 백업 JSON 받기", type="primary" if dirty else "secondary",
                 data=json.dumps(build_project_snapshot(), ensure_ascii=False, indent=2).encode("utf-8"),
                 file_name=f"{_title}_EP{n_cont:03d}_백업_{datetime.now().strftime('%Y%m%d_%H%M')}.json",
-                mime="application/json", use_container_width=True, key="board_json", on_click=_mark_backup,
+                mime="application/json", width="stretch", key="board_json", on_click=_mark_backup,
             )
         with b2:
             if done:
@@ -2343,10 +2387,10 @@ def _render_work_board():
                         f"📄 전체 원고 DOCX 받기 (EP{done[0]}~EP{done[-1]})", data=S["_board_docx"],
                         file_name=f"{_title}_EP{done[0]:03d}-{done[-1]:03d}_{rt}_원고.docx",
                         mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                        use_container_width=True, key="board_docx_dl",
+                        width="stretch", key="board_docx_dl",
                     )
                 elif st.button(f"📄 전체 원고 DOCX 만들기 (EP{done[0]}~EP{done[-1]})",
-                               use_container_width=True, key="board_docx_make"):
+                               width="stretch", key="board_docx_make"):
                     try:
                         S["_board_docx"] = build_season_docx(
                             slot, cc, rating="19" if rt == "19금" else "15",
@@ -2357,6 +2401,17 @@ def _render_work_board():
                         st.rerun()
                     except Exception as _ex:
                         st.caption(f"DOCX 생성 실패: {_ex}")
+
+        # v2.24.0 — API 사용량 (이 프로젝트 기록)
+        _ul = S.get("api_usage") or []
+        if _ul:
+            _tot = sum(x.get("usd", 0) for x in _ul)
+            _today = datetime.now().strftime("%m-%d")
+            _td = sum(x.get("usd", 0) for x in _ul if str(x.get("at", "")).startswith(_today))
+            with st.expander(f"💵 API 사용 기록 — 오늘 ${_td:.2f} · 누적 ${_tot:.2f} (추정, {len(_ul)}회 호출)", expanded=False):
+                st.caption("호출마다 응답에 담긴 실제 토큰 수에 가격표 단가를 곱한 값입니다. 정확한 청구액은 Claude Console Usage에서 확인합니다.")
+                st.dataframe([{k: x.get(k) for k in ("at", "label", "model", "in", "cache_read", "out", "search", "usd")}
+                              for x in _ul[-60:][::-1]], width="stretch", hide_index=True)
 
         # 진행 중 작업
         for a in active:
@@ -2518,7 +2573,7 @@ with tab1:
                 _do_device = st.checkbox("서사 장치 초안", value=True, key="u_do_device")
 
         # ── ① 진단 ──
-        if st.button("① 기획서 진단", use_container_width=True, key="u_diag",
+        if st.button("① 기획서 진단", width="stretch", key="u_diag",
                      disabled=not _brief.strip(),
                      type="primary" if not st.session_state.brief_diagnosis else "secondary"):
             with st.spinner("기획서를 요소 단위로 진단하는 중... (1~2분)"):
@@ -2561,7 +2616,7 @@ with tab1:
             } for r in _show])
             _ed = st.data_editor(
                 _df,
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
                 key=f"diag_editor_{_diag.get('brief_sig', '')}",
                 disabled=["영역", "요소", "판정", "강점", "약점"],
@@ -2574,7 +2629,7 @@ with tab1:
                 st.markdown("\n".join(f"- ({r['area']}) {r['quote']}" for r in _rows if r["verdict"] == "LOCK"))
 
             # ── ② 채택해서 시작 ──
-            if st.button("② 채택해서 시작", type="primary", use_container_width=True, key="u_start"):
+            if st.button("② 채택해서 시작", type="primary", width="stretch", key="u_start"):
                 _edited = _ed.fillna("").to_dict("records")
                 _final = [r for r in _rows if r["verdict"] == "LOCK"]
                 for _r, _e in zip(_show, _edited):
@@ -2758,7 +2813,7 @@ with tab1:
                 with st.expander("파싱된 기획서 내용 확인", expanded=False):
                     st.text_area("내용", brief_text, height=200, label_visibility="collapsed")
 
-                if st.button("🔍 기획서 분석 → 컨셉 카드 생성", use_container_width=True, key="brief_to_concept"):
+                if st.button("🔍 기획서 분석 → 컨셉 카드 생성", width="stretch", key="brief_to_concept"):
                     with st.spinner("기획서 분석 중... (긴 기획서는 1~2분 소요)"):
                         raw = call_claude(
                             build_parse_brief_prompt(brief_text),
@@ -2806,7 +2861,7 @@ with tab1:
                 col_ex1, col_ex2 = st.columns(2)
 
                 with col_ex1:
-                    if st.button("⚔️ 초식 바이블 추출", use_container_width=True,
+                    if st.button("⚔️ 초식 바이블 추출", width="stretch",
                                  key="extract_martial_bible"):
                         with st.spinner("무공·초식·기보 설정 추출 중..."):
                             raw_mb = call_claude(
@@ -2828,7 +2883,7 @@ with tab1:
                                     st.code((raw_mb or "")[:1500], language="json")
 
                 with col_ex2:
-                    if st.button("📖 스토리라인 추출", use_container_width=True,
+                    if st.button("📖 스토리라인 추출", width="stretch",
                                  key="extract_storyline"):
                         with st.spinner("막 구조 스토리라인 추출 중..."):
                             raw_sl = call_claude(
@@ -2928,7 +2983,7 @@ with tab1:
             key="genre_hint",
         )
 
-        if st.button("💡 아이디어 → 컨셉 카드 생성", use_container_width=True,
+        if st.button("💡 아이디어 → 컨셉 카드 생성", width="stretch",
                      disabled=not idea, key="idea_to_concept"):
             with st.spinner("컨셉 카드 설계 중..."):
                 matches = match_formulas(idea, top_n=3)
@@ -2962,7 +3017,7 @@ with tab1:
             height=400,
             key="manual_concept_json",
         )
-        if st.button("💾 직접 입력한 JSON 저장", use_container_width=True, key="save_manual"):
+        if st.button("💾 직접 입력한 JSON 저장", width="stretch", key="save_manual"):
             try:
                 parsed = json.loads(manual_json)
                 st.session_state.concept_card = _coerce_concept_card(parsed)
@@ -3054,7 +3109,7 @@ with tab1:
             # 변환 버튼
             if st.button(
                 "🌱 IdeaSeed → 무협 컨셉 카드 변환",
-                use_container_width=True,
+                width="stretch",
                 key="seed_to_concept",
                 type="primary",
             ):
@@ -3130,7 +3185,7 @@ with tab1:
                     st.error(f"JSON 오류: {e}")
 
         # ──── 컨셉 증강 ────
-        if st.button("✨ 빈 필드 자동 보강", use_container_width=True):
+        if st.button("✨ 빈 필드 자동 보강", width="stretch"):
             with st.spinner("보강 중..."):
                 raw = call_claude(
                     build_augment_concept_prompt(json.dumps(cc, ensure_ascii=False)),
@@ -3348,7 +3403,7 @@ with tab2:
                       "중간 공개": "; ".join(f"{r['ep']}:{r['what']}" for r in h["reveals"]),
                       "회수": h["pay"], "회수 방식": h["how"]} for h in _hs_now] or \
                     [{"id": "H1", "질문": "", "설치": 1, "중간 공개": "", "회수": 0, "회수 방식": ""}]
-            _ed = st.data_editor(_rows, num_rows="dynamic", use_container_width=True, key=f"hook_editor_{len(_hs_now)}",
+            _ed = st.data_editor(_rows, num_rows="dynamic", width="stretch", key=f"hook_editor_{len(_hs_now)}",
                                  column_config={"설치": st.column_config.NumberColumn(min_value=1, step=1),
                                                 "회수": st.column_config.NumberColumn(min_value=0, step=1)})
             if st.button("💾 떡밥 스케줄 저장", key="hook_save"):
@@ -3371,7 +3426,7 @@ with tab2:
                     _ev = [f"{e}화 {h['id']}{'(회수)' if e == h['pay'] else '(공개)'}"
                            for h in _hs_now for e in sorted({h["pay"], *[r["ep"] for r in h["reveals"]]}) if e and _a <= e <= _b]
                     _tl.append({"구간": f"EP{_a}~{_b}", "회수·공개": " · ".join(_ev) or "—"})
-                st.dataframe(_tl, hide_index=True, use_container_width=True)
+                st.dataframe(_tl, hide_index=True, width="stretch")
 
         _uns_all = find_unsourced_characters(
             st.session_state.character_bible, st.session_state.concept_card,
@@ -3471,7 +3526,7 @@ with tab2:
 
             if st.button(
                 "📄 기획서에서 빈 칸 초안 채우기 (Sonnet · 빈 칸만)",
-                use_container_width=True,
+                width="stretch",
                 disabled=not st.session_state.brief_text,
                 key="wb_draft_btn",
             ):
@@ -3511,7 +3566,7 @@ with tab2:
                     help=_g,
                 )
 
-            if st.button("💾 세계관 바이블 저장", type="primary", use_container_width=True, key="wb_save_btn"):
+            if st.button("💾 세계관 바이블 저장", type="primary", width="stretch", key="wb_save_btn"):
                 _new = {_k: st.session_state.get(f"wb_f_{_sel_wt}_{_k}", "").strip() for _k, _lb, _g in _fields}
                 _merged = dict(_cc.get("world_bible") or {})
                 _merged.update(_new)   # 다른 세계 유형에서 입력한 필드는 보존
@@ -3564,14 +3619,14 @@ with tab2:
                 _dev_edit[_dk] = st.data_editor(
                     _pd.DataFrame(_rows, columns=_cols),
                     num_rows="dynamic",
-                    use_container_width=True,
+                    width="stretch",
                     key=f"dev_{_dk}_{_dv}",
                     column_config={c: st.column_config.TextColumn(lb) for c, lb in _spec["columns"]},
                 )
 
             _dc1, _dc2 = st.columns(2)
             with _dc1:
-                if st.button("📄 기획서·작가 메모에서 초안 (빈 표만)", use_container_width=True,
+                if st.button("📄 기획서·작가 메모에서 초안 (빈 표만)", width="stretch",
                              key="dev_draft_btn",
                              disabled=not (st.session_state.brief_text or st.session_state.author_direction)):
                     with st.spinner("서사 장치 초안 추출 중..."):
@@ -3599,7 +3654,7 @@ with tab2:
                         else:
                             st.error("초안 생성 실패 — 응답을 JSON으로 해석하지 못했습니다.")
             with _dc2:
-                if st.button("💾 서사 장치 저장", type="primary", use_container_width=True, key="dev_save_btn"):
+                if st.button("💾 서사 장치 저장", type="primary", width="stretch", key="dev_save_btn"):
                     for _dk, _df in _dev_edit.items():
                         _recs = []
                         for _r in _df.fillna("").to_dict("records"):
@@ -3676,13 +3731,13 @@ with tab2:
 
             _cb1, _cb2 = st.columns(2)
             with _cb1:
-                if st.button("🎬 Core Arc 새로 생성", use_container_width=True, key="core_new"):
+                if st.button("🎬 Core Arc 새로 생성", width="stretch", key="core_new"):
                     _core_generate(from_scratch=True)
             with _cb2:
                 _core_resume = 0 < _core_done < core_eps
                 if st.button(
                     f"▶ 이어서 생성 (EP{_core_done + 1}부터)" if _core_resume else "▶ 이어서 생성",
-                    use_container_width=True, key="core_resume", disabled=not _core_resume,
+                    width="stretch", key="core_resume", disabled=not _core_resume,
                 ):
                     _core_generate(from_scratch=False)
 
@@ -3709,7 +3764,7 @@ with tab2:
                                              placeholder="예) 결핍 사다리 순서: EP6 막기는 되는데 치기가 안 됨 → EP7 받아도 아무것도 안 됨 → … "
                                                          "/ EP1 전체 / EP6 허수아비 시퀀스")
                     _rvact = st.session_state.get("rev_active")
-                    if st.button(f"🔁 EP{int(_rv_s)}~EP{int(_rv_e)} 재설계", type="primary", use_container_width=True,
+                    if st.button(f"🔁 EP{int(_rv_s)}~EP{int(_rv_e)} 재설계", type="primary", width="stretch",
                                  key="rev_go", disabled=bool(_rvact)):
                         _vers = list(st.session_state.get("core_arc_versions") or [])
                         _vers.append({"at": datetime.now().strftime("%m-%d %H:%M"),
@@ -3846,13 +3901,13 @@ with tab2:
 
                 _eb1, _eb2 = st.columns(2)
                 with _eb1:
-                    if st.button("🌿 Extension Arc 새로 생성", use_container_width=True, key="ext_new"):
+                    if st.button("🌿 Extension Arc 새로 생성", width="stretch", key="ext_new"):
                         _ext_generate(from_scratch=True)
                 with _eb2:
                     _can_resume = 0 < _ext_done < _ext_total
                     if st.button(
                         f"▶ 이어서 생성 (EP{_ext_start + _ext_done}부터)" if _can_resume else "▶ 이어서 생성",
-                        use_container_width=True, key="ext_resume", disabled=not _can_resume,
+                        width="stretch", key="ext_resume", disabled=not _can_resume,
                     ):
                         _ext_generate(from_scratch=False)
 
@@ -3875,7 +3930,7 @@ with tab2:
                     disabled=not st.session_state.extension_arc,
                 )
 
-                if st.button("🌱 떡밥 맵 생성", use_container_width=True):
+                if st.button("🌱 떡밥 맵 생성", width="stretch"):
                     target_arc = st.session_state.core_arc if arc_choice == "Core Arc" else st.session_state.extension_arc
                     arc_type = "core" if arc_choice == "Core Arc" else "extension"
                     arc_text = json.dumps(target_arc, ensure_ascii=False)
@@ -3926,7 +3981,7 @@ with tab2:
         with build_tab4:
             st.markdown('<div class="sub-tab-header">Character Bible · 캐릭터 상세</div>', unsafe_allow_html=True)
 
-            if st.button("👥 캐릭터 바이블 생성", use_container_width=True):
+            if st.button("👥 캐릭터 바이블 생성", width="stretch"):
                 with st.spinner("캐릭터 바이블 작성 중..."):
                     # 자동 직업 블록 주입
                     profession_blocks = auto_inject_profession_blocks(st.session_state.concept_card)
@@ -4011,7 +4066,7 @@ with tab2:
                         "기획서 추출 과정에서 서술 문장이 초식명으로 등재되는 경우가 "
                         "있습니다. 삭제하지 않고 `_rejected`로 격리합니다."
                     )
-                    if st.button("정화 실행", use_container_width=True):
+                    if st.button("정화 실행", width="stretch"):
                         _res = sanitize_martial_bible(_mb)
                         st.session_state.martial_bible = _res["bible"]
                         st.markdown(_res["report"])
@@ -4035,7 +4090,7 @@ with tab2:
                     f"{k} {v['quota_per_faction']}" for k, v in MARTIAL_CODEX_TIERS.items())
                 st.caption(f"등급 정원 (문파당) · {_quota_txt}")
 
-                if st.button("⚔️ 무공 확장 생성", use_container_width=True,
+                if st.button("⚔️ 무공 확장 생성", width="stretch",
                              disabled=not _fac_input.strip()):
                     with st.spinner(f"{_fac_input} 무공 체계 설계 중..."):
                         _existing = []
@@ -4088,7 +4143,7 @@ with tab2:
                     )
                     cm1, cm2 = st.columns(2)
                     with cm1:
-                        if st.button("✅ 바이블에 병합", use_container_width=True):
+                        if st.button("✅ 바이블에 병합", width="stretch"):
                             _r = merge_martial_codex(
                                 st.session_state.martial_bible,
                                 _pending["arts"], _pf)
@@ -4103,7 +4158,7 @@ with tab2:
                             st.session_state.codex_pending = None
                             st.rerun()
                     with cm2:
-                        if st.button("✖️ 폐기", use_container_width=True):
+                        if st.button("✖️ 폐기", width="stretch"):
                             st.session_state.codex_pending = None
                             st.rerun()
 
@@ -4130,7 +4185,7 @@ with tab2:
                         data=_docx,
                         file_name=f"{_wt}_무공대전_{datetime.now().strftime('%Y%m%d')}.docx",
                         mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                        use_container_width=True,
+                        width="stretch",
                     )
                 except Exception as _ex:
                     st.error(f"문서 생성 실패: {_ex}")
@@ -4233,7 +4288,7 @@ with tab3:
                     _cur = st.session_state.episodes_19 if rating == "19금" else st.session_state.episodes_15
                     st.dataframe([{"회차": f"EP{e}", "수정 원고": f"{len(t):,}자",
                                    "현재 본문": f"{len(_cur.get(e) or ''):,}자" if _cur.get(e) else "없음"}
-                                  for e, t in sorted(_parsed.items())], hide_index=True, use_container_width=True)
+                                  for e, t in sorted(_parsed.items())], hide_index=True, width="stretch")
                     _bulk_fmt = st.checkbox("등록하면서 대사·지문 줄바꿈 원칙 적용 (글자는 그대로, 문단만 나눔)",
                                             value=True, key="bulk_import_fmt")
                     if st.button(f"EP{min(_parsed)}~EP{max(_parsed)} {len(_parsed)}화를 본문으로 등록 ({rating})",
@@ -4295,7 +4350,7 @@ with tab3:
                             "상징 오브젝트는 `@상징 구슬 | 조건: 물리적 타격을 흡수할 때만 반응 | 회차당 2` 형식으로 적습니다.")
                 _gl_c1, _gl_c2 = st.columns([3, 1])
                 with _gl_c2:
-                    if st.button("대장에서 초안 만들기", key="glossary_draft", use_container_width=True,
+                    if st.button("대장에서 초안 만들기", key="glossary_draft", width="stretch",
                                  disabled=not _ledger()):
                         _draft = build_glossary_draft(_ledger(), st.session_state.concept_card)
                         if not (st.session_state.get("canon_glossary") or "").strip():
@@ -4335,7 +4390,7 @@ with tab3:
                 _l_targets = _done_eps if _l_all else [e for e in _done_eps if e not in _led_have]
                 _lact = st.session_state.get("ledger_active")
                 with _lc2:
-                    if st.button(f"🧾 대장 만들기 ({len(_l_targets)}화)", use_container_width=True,
+                    if st.button(f"🧾 대장 만들기 ({len(_l_targets)}화)", width="stretch",
                                  key="ledger_go", disabled=not _l_targets or bool(_lact)):
                         st.session_state.ledger_active = {"targets": list(_l_targets), "done": [], "rating": rating}
                         _lact = st.session_state.ledger_active
@@ -4391,7 +4446,7 @@ with tab3:
                         _rows.append(_r)
                     if _rows:
                         st.markdown("**문체 점검 — AI 말투 패턴 (⚠ = 회차당 상한 초과, 🛠 보정에서 그 문장만 교정)**")
-                        st.dataframe(_rows, hide_index=True, use_container_width=True)
+                        st.dataframe(_rows, hide_index=True, width="stretch")
                     _gaps = roster_gaps(_ledger(), _char_names() + list((st.session_state.get("minor_names") or {}).values()),
                                         max(_done_eps) if _done_eps else 0)
                     if _gaps:
@@ -4427,7 +4482,7 @@ with tab3:
                 _b_skip = st.checkbox("이미 본문이 있는 회차는 건너뛴다", value=True, key="batch_skip")
                 _b_judge = st.checkbox("회차마다 📏 기준표 판정", value=True, key="batch_judge")
                 _b_fix = st.checkbox("기준 미달이면 🛠 보정 1회 (위반 문장 교정·무협 분량 보강)",
-                                     value=True, key="batch_fix", disabled=not _b_judge)
+                                     value=False, key="batch_fix", disabled=not _b_judge)
                 st.checkbox("구조 미달(P1·M1·C2 등)은 본문 전체 재집필 — 비용 큼, 기본 끔", value=False, key="fix_redo",
                             help="끄면 구조 미달은 표에만 남기고 작가가 직접 고칩니다. 문장 교정과 분량 보강은 고칠 곳만 손댑니다.")
                 _b_n = None if _b_count in ("끝까지", "끝 회차 지정") else int(_b_count.replace("화", ""))
@@ -4443,12 +4498,12 @@ with tab3:
                     st.caption("집필할 회차가 없습니다.")
                 # v2.13.2: 몰아쓰기 계획을 세션에 남겨, 연결이 끊겨 화면이 다시 실행돼도 남은 회차부터 이어 간다
                 _bact = st.session_state.get("batch_active")
-                if _bact and st.button("⏹ 몰아쓰기 중지 (끝난 회차는 남습니다)", use_container_width=True,
+                if _bact and st.button("⏹ 몰아쓰기 중지 (끝난 회차는 남습니다)", width="stretch",
                                        key="batch_stop"):
                     st.session_state.batch_active = None
                     _bact = None
                     st.rerun()
-                if st.button("⚡ 몰아쓰기 시작", type="primary", use_container_width=True,
+                if st.button("⚡ 몰아쓰기 시작", type="primary", width="stretch",
                              key="batch_go", disabled=not _b_targets or bool(_bact)):
                     st.session_state.batch_active = {
                         "targets": list(_b_targets), "done": [], "rating": rating, "platform": platform,
@@ -4525,11 +4580,11 @@ with tab3:
                 _fx_pick = st.multiselect("보정할 회차", _done_eps, key="fix_pick",
                                           format_func=lambda e: f"EP{e} " + ",".join((_std_all.get(e) or {}).get("fail_ids") or []))
                 _fact = st.session_state.get("fix_active")
-                if _fact and st.button("⏹ 보정 중지", key="fix_stop", use_container_width=True):
+                if _fact and st.button("⏹ 보정 중지", key="fix_stop", width="stretch"):
                     st.session_state.fix_active = None
                     _fact = None
                     st.rerun()
-                if st.button(f"🛠 선택한 {len(_fx_pick)}화 보정", type="primary", use_container_width=True,
+                if st.button(f"🛠 선택한 {len(_fx_pick)}화 보정", type="primary", width="stretch",
                              key="fix_go", disabled=not _fx_pick or bool(_fact)):
                     st.session_state.fix_active = {"targets": list(_fx_pick), "done": [],
                                                    "rating": rating, "platform": platform}
@@ -4634,7 +4689,7 @@ with tab3:
             with col_w1:
                 if st.button(
                     f"① EP{selected_ep} 플롯 생성",
-                    use_container_width=True,
+                    width="stretch",
                     type="primary" if not _p_plot else "secondary",
                 ):
                     with st.spinner("플롯 설계 중..."):
@@ -4681,7 +4736,7 @@ with tab3:
                     st.caption("① 플롯 생성을 먼저 실행해주세요.")
                 if st.button(
                     f"② EP{selected_ep} 본문 집필",
-                    use_container_width=True,
+                    width="stretch",
                     disabled=not plot_ready,
                     type="primary" if (_p_plot and not _p_text) else "secondary",
                 ):
@@ -4781,7 +4836,7 @@ with tab3:
                 with col_v3:
                     if st.button(
                         "③ 규칙 기반 자가 검수 (즉시 · 무료)",
-                        use_container_width=True,
+                        width="stretch",
                         key=f"rule_validate_{selected_ep}",
                     ):
                         with st.spinner("5축 규칙 기반 검수 중..."):
@@ -4800,7 +4855,7 @@ with tab3:
                 with col_v4:
                     if st.button(
                         "④ LLM 깊이 검수 (Sonnet · 1~2분)",
-                        use_container_width=True,
+                        width="stretch",
                         key=f"llm_validate_{selected_ep}",
                     ):
                         with st.spinner("LLM 깊이 검수 중... (1~2분)"):
@@ -4951,13 +5006,13 @@ with tab3:
                     _sc1, _sc2 = st.columns(2)
                     with _sc1:
                         if st.button(f"📏 EP{selected_ep} 엔진 본문 판정", key=f"std_btn_{selected_ep}",
-                                     use_container_width=True):
+                                     width="stretch"):
                             with st.spinner("기준표 판정 중..."):
                                 st.session_state.standard_results[selected_ep] = _run_standard(current_ep)
                             st.rerun()
                     with _sc2:
                         if st.button(f"📏 EP{selected_ep} 작가 원고(기준점) 판정", key=f"bm_btn_{selected_ep}",
-                                     use_container_width=True, disabled=not _bm_now.get("text")):
+                                     width="stretch", disabled=not _bm_now.get("text")):
                             with st.spinner("기준점 원고 판정 중..."):
                                 st.session_state.benchmark_results[selected_ep] = _run_standard(_bm_now["text"])
                             st.rerun()
@@ -4990,7 +5045,7 @@ with tab3:
                     with _vc1:
                         if _std_res and _std_res.get("verdict") == "기준 미달" and not _std_stale:
                             if st.button(f"🛠 EP{selected_ep} 보정", key=f"fix_one_{selected_ep}",
-                                         use_container_width=True):
+                                         width="stretch"):
                                 with st.spinner("보정 중 (재집필 · 위반 문장 교정 · 무협 분량 보강 · 재판정)..."):
                                     _fx = fix_episode_pipeline(selected_ep, rating, platform)
                                 st.session_state.fix_log = [_fx]
@@ -5004,7 +5059,7 @@ with tab3:
                                 key=f"ver_pick_{selected_ep}", label_visibility="collapsed",
                             )
                             if st.button("↩ 이 버전으로 되돌리기", key=f"ver_back_{selected_ep}",
-                                         use_container_width=True):
+                                         width="stretch"):
                                 _push_version(selected_ep, rating, "되돌리기 전")
                                 _slot_v = st.session_state.episodes_19 if rating == "19금" else st.session_state.episodes_15
                                 _slot_v[selected_ep] = _vers[_vi]["text"]
@@ -5105,7 +5160,7 @@ with tab3:
                         st.warning("⚠️ 재집필 권장 등급입니다.")
                         if st.button(
                             "⑤ 약점 보완 재집필 실행",
-                            use_container_width=True,
+                            width="stretch",
                             key=f"redo_{selected_ep}",
                             type="primary",
                         ):
@@ -5241,19 +5296,19 @@ with tab3:
                             st.markdown("### 🎯 26화 이후 검수 모드 결정")
                             col_post1, col_post2, col_post3 = st.columns(3)
                             with col_post1:
-                                if st.button("🤖 전체 자동 모드", use_container_width=True, key="post25_auto"):
+                                if st.button("🤖 전체 자동 모드", width="stretch", key="post25_auto"):
                                     st.session_state.validation_mode = "all_auto"
                                     st.session_state.post_25_decided = True
                                     st.success("✅ 전체 자동 검수 모드로 전환")
                                     st.rerun()
                             with col_post2:
-                                if st.button("⚡ 전환점만 자동", use_container_width=True, key="post25_trans"):
+                                if st.button("⚡ 전환점만 자동", width="stretch", key="post25_trans"):
                                     st.session_state.validation_mode = "transition_only"
                                     st.session_state.post_25_decided = True
                                     st.success("✅ 전환점 자동 검수 모드로 전환")
                                     st.rerun()
                             with col_post3:
-                                if st.button("✋ 수동 검수만", use_container_width=True, key="post25_manual"):
+                                if st.button("✋ 수동 검수만", width="stretch", key="post25_manual"):
                                     st.session_state.validation_mode = "all_manual"
                                     st.session_state.post_25_decided = True
                                     st.success("✅ 수동 검수 모드로 전환")
@@ -5277,7 +5332,7 @@ with tab3:
                     _summ_done = bool(st.session_state.episode_summaries.get(selected_ep))
                     if st.button(
                         "⑥ 회차 요약 (완료 · 다시 실행)" if _summ_done else "⑥ 회차 요약",
-                        use_container_width=True,
+                        width="stretch",
                         key=f"summarize_{selected_ep}",
                     ):
                         with st.spinner("요약 중..."):
@@ -5309,7 +5364,7 @@ with tab3:
                             data=docx_bytes,
                             file_name=f"{safe_title}_EP{selected_ep:03d}_{rating}.docx",
                             mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                            use_container_width=True,
+                            width="stretch",
                         )
                     except Exception as e:
                         st.caption(f"DOCX 생성 실패: {e}")
@@ -5330,7 +5385,7 @@ with tab3:
                     if rating == "19금":
                         if st.button(
                             "🔄 15금 변환",
-                            use_container_width=True,
+                            width="stretch",
                             key=f"convert15_{selected_ep}",
                         ):
                             with st.spinner("변환 중..."):
@@ -5344,7 +5399,7 @@ with tab3:
                     else:
                         st.button(
                             "🔄 15금 변환",
-                            use_container_width=True,
+                            width="stretch",
                             disabled=True,
                             key=f"convert15_off_{selected_ep}",
                         )
@@ -5353,7 +5408,7 @@ with tab3:
                 with col_ex2:
                     if st.button(
                         "🔍 품질 체크 (구버전)",
-                        use_container_width=True,
+                        width="stretch",
                         key=f"quality_{selected_ep}",
                     ):
                         with st.spinner("분석 중..."):
@@ -5442,7 +5497,7 @@ with tab3:
                                 f"📄 EP{_bs}~EP{_be} 원고 DOCX", data=_bdocx,
                                 file_name=f"{_btitle}_EP{_bs:03d}-{_be:03d}_{rating}_원고.docx",
                                 mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                use_container_width=True, key=f"bundle_docx_{_bkey}",
+                                width="stretch", key=f"bundle_docx_{_bkey}",
                             ):
                                 st.session_state.bundle_downloaded = sorted(_got | {_bkey})
                         except Exception as _ex:
@@ -5452,7 +5507,7 @@ with tab3:
                             f"💾 EP{_be} 시점 백업 JSON",
                             data=json.dumps(build_project_snapshot(), ensure_ascii=False, indent=2).encode("utf-8"),
                             file_name=f"{_btitle}_EP{_be:03d}_백업_{datetime.now().strftime('%Y%m%d_%H%M')}.json",
-                            mime="application/json", use_container_width=True, key=f"bundle_json_{_bkey}",
+                            mime="application/json", width="stretch", key=f"bundle_json_{_bkey}",
                             on_click=_mark_backup,
                         ):
                             st.session_state.bundle_downloaded = sorted(_got | {_bkey})
