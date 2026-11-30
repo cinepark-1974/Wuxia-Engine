@@ -1,9 +1,10 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.24.0 — main.py
+👖 BLUE JEANS WUXIA ENGINE v2.25.0 — main.py
 무협 웹소설 집필 엔진 (Streamlit Cloud 배포용)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.25.0 (2026-11-30) — 1화 위기 선행형 규칙·기준표 O1 강화 (prompt.py)
 v2.24.0 (2026-11-30) — 비용 절감
   · 생각 강도: Opus high→medium, Sonnet medium→low (생각 토큰은 출력 단가로 청구)
   · 프롬프트 캐싱(1시간): 본문 집필 프롬프트의 공통 자료(캐릭터 바이블·규칙 약 3.7만 자)를 앞에 두고 캐시 → 두 번째 회차부터 그 부분은 5%

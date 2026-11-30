@@ -6,6 +6,7 @@
 
 [변경 이력]
 v2.23.0 (2026-11-24) — 기준표 H3 떡밥 스케줄 (회수 장면 유무·회수 전 누설)
+v2.25.0 (2026-11-30) — O1: 과거 장면 표지가 1화 70% 앞에 나오면 '절체절명 위기' 미달 (코드 판정)
 v2.21.0 (2026-11-24) — 기준표 O1(1화)·O2(2화) 초반 구성 요소 판정 (check="elements")
 v2.20.0 (2026-11-22) — format_dialogue_paragraphs()·dialogue_layout_issues(): 대사·지문 줄바꿈 원칙, 기준표 F1
 v2.19.0 (2026-11-22) — 문체 검증기 style_scan() (T1 필수·T2 권장), roster_gaps(), 기준표 Q1·D1 위반 수집
@@ -196,6 +197,9 @@ _EXPLAIN_MARKERS = [
     "능력을", "경지", "따라", "덕분", "때문",
 ]
 
+
+import re as _re_mod_o1
+_re_o1 = _re_mod_o1.compile(r"(?m)^\s*(?:[0-9]+|[한두세네석넉]|몇)\s?(?:개월|달|년|주|일)\s?전[.…]?\s*$|^\s*(?:며칠|얼마|한참|오래)\s?전[.…]?\s*$")
 
 def _count_three_beat(text: str, named_arts: list) -> list:
     """A30 3박자(명명→시연→해설) 완주 무공을 판정 — v2.6.0 신규.
@@ -3118,8 +3122,16 @@ def evaluate_episode_standard(text: str, ep_number: int = 0, llm_result=None,
                 q = got.get(k, "")
                 if not q.strip() or _std_locate(q, text, cache) is None:
                     missing.append(k)
+            _note = ""
+            if iid == "O1":
+                # v2.25.0 — 위기 선행형: 과거 장면('○개월 전' 등)이 1화 분량 70% 앞에서 시작하면 한 토막 프롤로그로 본다 (코드 판정)
+                _m = _re_o1.search(text or "")
+                if _m and len(text) > 0 and _m.start() / len(text) < 0.7:
+                    if "절체절명 위기" not in missing:
+                        missing.append("절체절명 위기")
+                    _note = f" (과거 장면 '{_m.group(0).strip()}'이 분량 {int(_m.start() / len(text) * 100)}% 지점에서 시작 — 위기 사건이 70% 미만)"
             row(it, "충족" if not missing else "미달",
-                f"{len(_ess)}요소 모두 있음" if not missing else f"{ep_number}화에 없는 요소: " + ", ".join(missing))
+                f"{len(_ess)}요소 모두 있음" if not missing else f"{ep_number}화에 없는 요소: " + ", ".join(missing) + _note)
             continue
         if chk == "beats":
             got = {}
