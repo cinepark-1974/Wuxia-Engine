@@ -1,9 +1,10 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.23.4 — main.py
+👖 BLUE JEANS WUXIA ENGINE v2.23.5 — main.py
 무협 웹소설 집필 엔진 (Streamlit Cloud 배포용)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.23.5 (2026-11-30) — 구간 재설계 입력(시작·끝·메모·유지 비트)을 백업 JSON에 저장·복원
 v2.23.4 (2026-11-30) — 🧩 미정 해결: 이미 채택했거나 제안 대기 중인 질문은 다시 보내지 않음 (중복 제안·크레딧 낭비 방지)
 v2.23.3 (2026-11-30) — 🧩 미정 해결: 지금 할 일 안내·질문 번호·채택 완료 안내, 현황판에 채택 대기 우선 표시
 v2.23.2 (2026-11-30) — 🧩 미정 해결: 작가가 적은 질문을 자동 포함 (multiselect 기본값이 갱신되지 않아 0건으로 잡히던 문제)
@@ -1258,6 +1259,7 @@ PROJECT_KEYS = [
     "resolved_items",
     "hook_schedule",                    # v2.23.0
     "hook_block",
+    "rev_start", "rev_end", "rev_notes", "rev_locks",   # v2.23.5 — 구간 재설계 입력도 JSON에 담기
     # v2.12.0: 기준표 판정 · 기준점 원고
     "standard_results", "benchmarks", "benchmark_results",
 ]
@@ -3638,10 +3640,10 @@ with tab2:
                     _rc1, _rc2 = st.columns(2)
                     with _rc1:
                         _rv_s = st.number_input("시작 회차", min_value=1, max_value=len(st.session_state.core_arc),
-                                                value=min(2, len(st.session_state.core_arc)), key="rev_start")
+                                                key="rev_start", **({} if "rev_start" in st.session_state else {"value": min(2, len(st.session_state.core_arc))}))
                     with _rc2:
                         _rv_e = st.number_input("끝 회차", min_value=int(_rv_s), max_value=len(st.session_state.core_arc),
-                                                value=min(15, len(st.session_state.core_arc)), key="rev_end")
+                                                key="rev_end", **({} if "rev_end" in st.session_state else {"value": min(15, len(st.session_state.core_arc))}))
                     _rv_notes = st.text_area("반영할 리뷰·작가 메모 (붙여 넣기)", key="rev_notes", height=180,
                                              placeholder="예) EP2·3 시연을 하나로 합친다. EP5 다연 재등장 삭제. EP7·8 백동수 장면 하나로. "
                                                          "이름 쓰기는 한 번. EP12 관통의 후속을 EP13에. 선발대회 1차전을 당겨 온다…")
