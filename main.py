@@ -1,9 +1,10 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.27.0 — main.py
+👖 BLUE JEANS WUXIA ENGINE v2.28.0 — main.py
 무협 웹소설 집필 엔진 (Streamlit Cloud 배포용)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.28.0 (2026-11-30) — 기획서 충실 원칙 (prompt.py SYSTEM_PROMPT)
 v2.27.0 (2026-11-30) — 기준표 H2에 첫 등장 한자 병기 검사 연결 (_hanja_terms, _prior_text)
 v2.26.2 (2026-11-30) — 대회 규칙 누락 수정·1화 승부의 규칙 점검 (prompt.py)
 v2.26.1 (2026-11-30) — Core Arc 새로 생성: 작가 설정 잠금을 최우선으로 주입(이전에는 빠져 있었음), '구성부터 다시' 체크 시 예전 원고 발췌를 참고하지 않음
