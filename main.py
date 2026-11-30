@@ -1,9 +1,10 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.25.0 — main.py
+👖 BLUE JEANS WUXIA ENGINE v2.25.1 — main.py
 무협 웹소설 집필 엔진 (Streamlit Cloud 배포용)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.25.1 (2026-11-30) — 몰아쓰기: 본문이 문장 중간에서 끊기면(길이 한도·미완 문장) 다시 쓰고, 그래도 끊기면 저장하지 않고 오류로 표시
 v2.25.0 (2026-11-30) — 1화 위기 선행형 규칙·기준표 O1 강화 (prompt.py)
 v2.24.0 (2026-11-30) — 비용 절감
   · 생각 강도: Opus high→medium, Sonnet medium→low (생각 토큰은 출력 단가로 청구)
@@ -877,6 +878,7 @@ def call_claude(prompt, max_tokens=MAX_TOKENS_STRUCTURE, model=None, system=None
         try:
             _final = stream.get_final_message()
             _log_usage(model, getattr(_final, "usage", None))
+            st.session_state["_last_stop"] = getattr(_final, "stop_reason", "")
             if getattr(_final, "stop_reason", "") == "max_tokens":
                 st.warning(
                     f"⚠️ 응답이 길이 한도({max_tokens:,} 토큰)에서 잘렸습니다. "
@@ -885,6 +887,17 @@ def call_claude(prompt, max_tokens=MAX_TOKENS_STRUCTURE, model=None, system=None
         except Exception:
             pass
     return "".join(full)
+
+
+_END_OK = set('.!?…"\'”’」』)])*—')
+
+
+def _looks_cut(text):
+    """v2.25.1 — 본문이 문장 중간에서 끊겼는가 (응답 길이 한도에서 잘렸거나 마지막 글자가 문장 끝이 아님)."""
+    t = (text or "").rstrip()
+    if not t:
+        return True
+    return st.session_state.get("_last_stop") == "max_tokens" or t[-1] not in _END_OK
 
 
 def call_claude_opus(prompt, max_tokens=MAX_TOKENS_EPISODE, system=None):
@@ -1875,11 +1888,15 @@ def write_episode_pipeline(ep, target_arc, arc_source, rating, platform, judge=T
                 ),
                 max_tokens=MAX_TOKENS_EPISODE,
             ) or ""
+            _cut = _looks_cut(text)          # v2.25.1 — 정리 전에 끊김 여부를 본다
             text = _clean_episode_text(text)
-            if len(text.strip()) >= 1500:
+            if len(text.strip()) >= 1500 and not _cut:
                 break
         if len(text.strip()) < 1500:
             res["error"] = f"본문이 너무 짧음 ({len(text.strip())}자, 2회)"
+            return res
+        if _cut:
+            res["error"] = f"본문이 문장 중간에서 끊김 ({len(text.strip())}자, 2회) — 저장하지 않음. 이 회차만 다시 실행하세요."
             return res
         slot = S.episodes_19 if rating == "19금" else S.episodes_15
         if slot.get(ep):
