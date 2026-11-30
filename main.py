@@ -1,9 +1,10 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.23.1 — main.py
+👖 BLUE JEANS WUXIA ENGINE v2.23.2 — main.py
 무협 웹소설 집필 엔진 (Streamlit Cloud 배포용)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.23.2 (2026-11-30) — 🧩 미정 해결: 작가가 적은 질문을 자동 포함 (multiselect 기본값이 갱신되지 않아 0건으로 잡히던 문제)
 v2.23.1 (2026-11-30) — 떡밥 스케줄 표 붙여넣기 불러오기 (id | 질문 | 설치 | 중간 공개 | 회수 | 회수 방식)
 v2.23.0 (2026-11-24) — 🪝 떡밥 스케줄 (1화 몰빵 · N화마다 회수)
   · STEP 2 '🪝 떡밥 스케줄': 회수 단위(5/10화), 엔진 초안 만들기(Opus), 표 편집·저장, 점검(빈 구간·1화 떡밥 수·순서),
@@ -3182,9 +3183,17 @@ with tab2:
                          placeholder="교내 선발대회 준결승에서 지훈이 주미를 치지 않고 이기는 구체적 방법\n"
                                      "천하대회 본선에 나올 다른 학교 대표 4~6명 (학교·무공·약점)")
             _custom = [x.strip(" -·") for x in (st.session_state.get("open_items_custom") or "").splitlines() if x.strip()]
-            _choices = _custom + [f"[{o['src']}] {o['text']}" for o in _open]
-            _pick = st.multiselect("풀 항목 (최대 5개)", _choices, default=_custom[:5], max_selections=5,
-                                   key="open_pick")
+            if len(_custom) > 5:
+                st.warning(f"한 번에 5개까지 풉니다. 적힌 {len(_custom)}개 중 앞 5개만 보냅니다. 나머지는 다음 차례에 넣어 주십시오.")
+            _custom = _custom[:5]
+            st.caption("적은 질문은 자동으로 포함됩니다. 입력 뒤 칸 바깥을 한 번 클릭하면 아래 버튼 숫자가 바뀝니다.")
+            _room = 5 - len(_custom)
+            _found = []
+            if _open and _room > 0:
+                _found = st.multiselect(f"설계에서 찾은 미정 항목 추가 (선택, 최대 {_room}개)",
+                                        [f"[{o['src']}] {o['text']}" for o in _open],
+                                        max_selections=_room, key="open_pick_found")
+            _pick = _custom + list(_found)[:_room]
             _srch = st.checkbox("웹 검색으로 참고 자료 찾기", value=True, key="open_search")
             if st.button(f"🧩 {len(_pick)}건 제안 받기", type="primary", disabled=not _pick, key="open_go"):
                 _resolve_open_items(_pick, use_search=_srch)
