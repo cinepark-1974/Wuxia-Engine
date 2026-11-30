@@ -1751,7 +1751,8 @@ def _rename_minor(old_reg, new_reg):
 REPLACE_DESIGN_KEYS = ["concept_card", "core_arc", "core_arc_summaries", "extension_arc", "extension_outline",
                        "core_outline", "plant_map_core", "plant_map_extension", "character_bible", "episode_plots",
                        "canon_locks", "canon_glossary", "hook_schedule", "martial_bible", "storyline_acts",
-                       "author_direction", "rev_notes", "rev_locks", "minor_names"]
+                       "author_direction", "rev_notes", "rev_locks", "minor_names",
+                       "brief_text", "brief_diagnosis", "adoption_block"]
 REPLACE_TEXT_KEYS = ["episodes_15", "episodes_19", "episode_summaries", "continuity_ledger"]
 
 
