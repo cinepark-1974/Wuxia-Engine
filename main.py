@@ -1,9 +1,10 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.23.6 — main.py
+👖 BLUE JEANS WUXIA ENGINE v2.23.7 — main.py
 무협 웹소설 집필 엔진 (Streamlit Cloud 배포용)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.23.7 (2026-11-30) — 🔤 낱말 일괄 바꾸기 (설계 전체, 선택 시 원고까지 · 작가 클릭으로만)
 v2.23.6 (2026-11-30) — 🧩 검색 응답을 못 읽으면 검색 없이 한 번 더 시도
 v2.23.5 (2026-11-30) — 구간 재설계 입력(시작·끝·메모·유지 비트)을 백업 JSON에 저장·복원
 v2.23.4 (2026-11-30) — 🧩 미정 해결: 이미 채택했거나 제안 대기 중인 질문은 다시 보내지 않음 (중복 제안·크레딧 낭비 방지)
@@ -1704,6 +1705,40 @@ def _rename_minor(old_reg, new_reg):
         S[k] = _sub(S.get(k) or ([] if k != "episode_plots" else {}))
 
 
+REPLACE_DESIGN_KEYS = ["concept_card", "core_arc", "core_arc_summaries", "extension_arc", "extension_outline",
+                       "core_outline", "plant_map_core", "plant_map_extension", "character_bible", "episode_plots",
+                       "canon_locks", "canon_glossary", "hook_schedule", "martial_bible", "storyline_acts",
+                       "author_direction", "rev_notes", "rev_locks", "minor_names"]
+REPLACE_TEXT_KEYS = ["episodes_15", "episodes_19", "episode_summaries", "continuity_ledger"]
+
+
+def _global_replace(old, new, include_text=False, dry=False):
+    """v2.23.7 — 작가가 지정한 낱말을 설계(·원고) 전체에서 바꾼다. 작가의 버튼 클릭으로만 실행. 바뀐 곳 수를 키별로 돌려준다."""
+    S = st.session_state
+    counts = {}
+    def _sub(obj, key):
+        if isinstance(obj, str):
+            n = obj.count(old)
+            if n:
+                counts[key] = counts.get(key, 0) + n
+                return obj if dry else _fix_josa(obj.replace(old, new), [new])
+            return obj
+        if isinstance(obj, list):
+            return [_sub(x, key) for x in obj]
+        if isinstance(obj, dict):
+            return {k: _sub(v, key) for k, v in obj.items()}
+        return obj
+    keys = REPLACE_DESIGN_KEYS + (REPLACE_TEXT_KEYS if include_text else [])
+    for k in keys:
+        if k in S and S.get(k):
+            val = _sub(S.get(k), k)
+            if not dry:
+                S[k] = val
+    if not dry and counts:
+        autosave_project(f"일괄 바꾸기 {old}→{new}")
+    return counts
+
+
 # 매 실행마다 설계에 남은 자리표시를 확인한다 (없으면 바로 끝난다). 원고 본문은 건드리지 않는다.
 try:
     _assign_minor_names()
@@ -3256,6 +3291,23 @@ with tab2:
                     _pp = dict(_props); _pp.pop(_it, None)
                     st.session_state.open_item_proposals = _pp
                     st.rerun()
+        # ──── v2.23.7: 🔤 낱말 일괄 바꾸기 ────
+        with st.expander("🔤 낱말 일괄 바꾸기 — 대회 이름·인물 이름 등을 설계·원고 전체에서", expanded=False):
+            st.caption("컨셉 카드·Core Arc·떡밥 맵·캐릭터 바이블·회차 플롯·작가 설정 잠금·세계관 사전·떡밥 스케줄에서 바꿉니다. "
+                       "원고 본문까지 바꾸려면 아래 칸을 켭니다(바꾸기 전 원고는 되돌릴 수 없으니 백업 JSON을 먼저 받으세요).")
+            _rc1, _rc2 = st.columns(2)
+            _r_old = _rc1.text_input("바꿀 낱말", key="gr_old", placeholder="천하무림뽐내기대회")
+            _r_new = _rc2.text_input("새 낱말", key="gr_new", placeholder="천하무림대전")
+            _r_txt = st.checkbox("원고 본문·회차 요약·연속성 대장도 바꾼다", key="gr_text")
+            if _r_old and _r_new and _r_old != _r_new:
+                _cnt = _global_replace(_r_old, _r_new, include_text=_r_txt, dry=True)
+                st.caption("찾은 곳: " + (", ".join(f"{k} {v}" for k, v in _cnt.items()) if _cnt else "없음"))
+                if st.button(f"🔤 '{_r_old}' → '{_r_new}' 바꾸기", key="gr_go", disabled=not _cnt):
+                    _done = _global_replace(_r_old, _r_new, include_text=_r_txt)
+                    st.session_state["_gr_msg"] = f"✅ {sum(_done.values())}곳을 바꿨습니다: " + ", ".join(f"{k} {v}" for k, v in _done.items())
+                    st.rerun()
+            if st.session_state.get("_gr_msg"):
+                st.success(st.session_state["_gr_msg"])
         # ──── v2.23.0: 🪝 떡밥 스케줄 ────
         _hs_now = normalize_hook_schedule(st.session_state.get("hook_schedule") or [])
         _core_n = len(st.session_state.core_arc or []) or 50
