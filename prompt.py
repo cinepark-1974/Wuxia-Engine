@@ -1,10 +1,11 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.23.0 — prompt.py
+👖 BLUE JEANS WUXIA ENGINE v2.23.1 — prompt.py
 무협 웹소설 집필 Rule Pack
 정통 무협 축(세계관·문파·한자) + 판타지 무협 축(회귀·전생·시스템·빙의·학원)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.23.1 (2026-11-30) — 떡밥 스케줄 붙여넣기 불러오기 (main.py, 룰 변경 없음)
 v2.23.0 (2026-11-24) — 🪝 떡밥 스케줄 (1화 몰빵 · N화마다 회수)
   · [작가 지시] 1화에 모든 궁금증을 던지고 5화·10화 단위로 하나씩 회수, 대회 분량을 감안해 분산, 빠른 전개가 기본
   · normalize_hook_schedule·hook_schedule_check(빈 구간·1화 떡밥 수·순서) · hooks_for_episode · build_hook_block(집필용)
@@ -397,7 +398,7 @@ import re  # v2.11.0 — 정본 기획서 표시 인식
 # Engine Metadata
 # ═══════════════════════════════════════════════════
 
-ENGINE_VERSION = "v2.23.0"
+ENGINE_VERSION = "v2.23.1"
 ENGINE_BUILD_DATE = "2026-11-22"
 
 # ═══════════════════════════════════════════════════

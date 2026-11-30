@@ -1,9 +1,10 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.23.0 — main.py
+👖 BLUE JEANS WUXIA ENGINE v2.23.1 — main.py
 무협 웹소설 집필 엔진 (Streamlit Cloud 배포용)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.23.1 (2026-11-30) — 떡밥 스케줄 표 붙여넣기 불러오기 (id | 질문 | 설치 | 중간 공개 | 회수 | 회수 방식)
 v2.23.0 (2026-11-24) — 🪝 떡밥 스케줄 (1화 몰빵 · N화마다 회수)
   · STEP 2 '🪝 떡밥 스케줄': 회수 단위(5/10화), 엔진 초안 만들기(Opus), 표 편집·저장, 점검(빈 구간·1화 떡밥 수·순서),
     구간별 회수·공개 표
@@ -3228,6 +3229,25 @@ with tab2:
                 st.rerun()
             if _hs_now:
                 st.checkbox("이미 있는 표를 엔진 초안으로 덮어쓰기 허용", key="hook_draft_over")
+            # v2.23.1 — 붙여넣기로 불러오기: 한 줄에 하나 'id | 질문 | 설치 | 중간 공개 | 회수 | 회수 방식'
+            with st.popover("📋 표 붙여넣기로 불러오기"):
+                st.caption("한 줄에 하나: `id | 질문 | 설치 | 중간 공개 | 회수 | 회수 방식` — 중간 공개는 '5:내용; 17:내용'. "
+                           "불러오면 지금 표를 바꿉니다.")
+                _paste = st.text_area("붙여 넣기", key="hook_paste", height=160, label_visibility="collapsed")
+                if st.button("불러오기", key="hook_paste_go", disabled=not (_paste or "").strip()):
+                    _rows_p = []
+                    for _ln in (_paste or "").splitlines():
+                        _c = [x.strip() for x in _ln.split("|")]
+                        if len(_c) >= 5 and _c[1]:
+                            _rows_p.append({"id": _c[0], "question": _c[1], "plant": _c[2], "reveals_text": _c[3],
+                                            "pay": _c[4], "how": _c[5] if len(_c) > 5 else ""})
+                    _norm = normalize_hook_schedule(_rows_p)
+                    if _norm:
+                        st.session_state.hook_schedule = _norm
+                        autosave_project("떡밥 스케줄 붙여넣기")
+                        st.rerun()
+                    else:
+                        st.error("읽을 수 있는 줄이 없습니다. '|'로 6칸을 나눠 주세요.")
             _rows = [{"id": h["id"], "질문": h["question"], "설치": h["plant"],
                       "중간 공개": "; ".join(f"{r['ep']}:{r['what']}" for r in h["reveals"]),
                       "회수": h["pay"], "회수 방식": h["how"]} for h in _hs_now] or \
