@@ -3113,7 +3113,7 @@ def evaluate_episode_standard(text: str, ep_number: int = 0, llm_result=None,
             continue
         if iid in ("T1", "T2"):   # v2.19.0 문체
             keys = STYLE_T1 if iid == "T1" else STYLE_T2
-            _sc = style_scan(text, symbol_rules)
+            _sc = style_scan(text, symbol_rules, prior_text)
             over = {k: v for k, v in _sc["over"].items() if k.split(":")[0] in keys}
             if iid == "T1":
                 style_vios.extend(style_violations(_sc, keys=STYLE_T1))
@@ -3392,16 +3392,38 @@ STYLE_CAPS = {
     "daesin": 4,        # 문장 첫머리 "대신/다만" (해설 템플릿 신호)
     "ppun": 1,          # v2.30.0 행동 뒤 "~했을 뿐이다/뿐이었다" (작가 교정 14 → 1)
     "negsent": 1,       # v2.30.0 "~이 아니었다." 부정 후 바로잡기 (작가 교정 19 → 1)
+    # v2.31.0 — 작가 2차 점검(아미고 1~15화) 전달사항
+    "issda_win": 0,     # 서술 5문장 창 안에 '있었다.' 3개 이상 (장면 구분선에서 끊는다)
+    "yeot_win": 0,      # 서술 5문장 창 안에 '였다/이었다.' 4개 이상
+    "she": 2,           # '그녀' (화당 2회 이하, 3회부터 실패)
+    "bunyeok": 0,       # 번역투 구조: 대명사 겹침 · 목적어 앞세우기 · 사물 주어+사람 목적어
+    "dago_run": 0,      # '~다고 했다.' 두 문장 연속
+    "issda_total": 12,  # '있었다' 화당 총수 (경고)
+    "he": 3,            # '그는/그의/그를/그가' (경고)
+    "geugeot": 1,       # '그것' (경고)
+    "plural": 0,        # 불필요한 복수 '관중들이' 류 (경고)
+    "neg_run": 0,       # '없었다/않았다' 세 문장 연속 (경고, 다치지 않는 설정 문장은 제외)
+    "boyeot": 0,        # 한 장면에 '~것이 보였다' 두 번 이상 (경고)
+    "gat_end": 0,       # '~것과 같았다.'로 맺기 (경고)
+    "lecture": 3,       # 대사 없는 문단의 현재형 일반론 문장 (경고)
+    "dupsent": 0,       # 앞 회차에 이미 두 번 나온 같은 서술 문장 (경고)
 }
-# T1(필수): 서술자 결론·예고·해설 문단·장면 끝 리듬·상징 반응 / T2(권장 경고): 어휘 반복
-STYLE_T1 = ("contrast", "meaning", "summary", "foreshadow", "expo_para", "triple", "symbol", "ppun", "negsent")
-STYLE_T2 = ("first", "simile", "daesin")
+# T1(필수): 서술자 결론·예고·해설 문단·상징 반응·종결 몰림·번역투 / T2(권장 경고): 어휘 반복·단문 3연속(v2.31.0에 경고로 내림 — 작가 수정본도 쓰는 리듬)
+STYLE_T1 = ("contrast", "meaning", "summary", "foreshadow", "expo_para", "symbol", "ppun", "negsent",
+            "issda_win", "yeot_win", "she", "bunyeok", "dago_run")
+STYLE_T2 = ("first", "simile", "daesin", "triple", "issda_total", "he", "geugeot", "plural", "neg_run", "boyeot",
+            "gat_end", "lecture", "dupsent")
 STYLE_LABELS = {
     "contrast": "'~가 아니라 ~였다' 대조 서술", "meaning": "'~라는 뜻이었다'", "summary": "'그게 전부였다'류 결론",
     "first": "'처음'", "simile": "비유('~처럼/~것 같았다/~듯')", "triple": "장면 끝 단문 3연속",
     "foreshadow": "서술자 예고('~할 것이다')", "expo_para": "현재형 해설 문단", "daesin": "'대신/다만' 약점 접속",
     "symbol": "상징 오브젝트 반응",
     "ppun": "'~했을 뿐이다' 꼬리", "negsent": "'~이 아니었다' 부정 후 바로잡기",
+    "issda_win": "'있었다' 몰림(5문장 중 3)", "yeot_win": "'였다' 몰림(5문장 중 4)", "she": "'그녀'",
+    "bunyeok": "번역투 구조", "dago_run": "'~다고 했다' 연속", "issda_total": "'있었다' 총수",
+    "he": "'그는/그의'", "geugeot": "'그것'", "plural": "불필요한 복수 '~들'", "neg_run": "부정 서술 3연속",
+    "boyeot": "'~것이 보였다' 한 장면 2회", "gat_end": "'~것과 같았다' 맺기", "lecture": "현재형 일반론 문장",
+    "dupsent": "앞 회차와 같은 문장",
 }
 _QUOTE_RE = re.compile(r"[“\"「『][^”\"」』]*[”\"」』]")
 _SENT_SPLIT = re.compile(r"(?<=[.!?…])\s+|\n+")
@@ -3416,6 +3438,112 @@ _PAST_END_RE = re.compile(r"(았다|었다|였다|했다|됐다|겠다|던 것�
 _DAESIN_RE = re.compile(r"^(대신|다만)[ ,]")
 _PPUN_RE = re.compile(r"[가-힣] 뿐이(다|었다)[.!?…]?$")          # v2.30.0 '밀었을 뿐이다' (명사+뿐 '셋뿐이었다'는 제외)
 _NEGSENT_RE = re.compile(r"(이|가|것이|서가|게) 아니었다[.!?…]?$")  # v2.30.0 '경고가 아니었다.' 
+# v2.31.0 — 작가 2차 점검
+_ISSDA_RE = re.compile(r"있었다[.!?…]?$")
+_YEOT_RE = re.compile(r"(였다|이었다)[.!?…]?$")
+_NEGEND_RE = re.compile(r"(없었다|않았다)[.!?…]?$")
+_NEG_OK_RE = re.compile(r"아프|멍|다치|상처|피 한")            # 지훈이 다치지 않는다는 설정 문장은 예외
+_SHE_RE = re.compile(r"그녀")
+_HE_RE = re.compile(r"(?:^|\s)그(?:는|의|를|가|에게|도)(?=\s)")
+_GEUGEOT_RE = re.compile(r"그것")
+_BUNYEOK_RE = re.compile(r"(그는|그녀는) 그것을|누구도 그(녀)?에게|[을를] (그녀|그)는 |(그것|그 일|그 말)이 [가-힣 ]{0,12}(그녀|그)를")
+_PLURAL_RE = re.compile(r"(관중|쇠구슬|구슬|엉덩이|깃발|창문|돌멩이|모래알)들(이|을|은|의|도|에|로)")
+_DAGO_RE = re.compile(r"다고 했다[.!?…]?$")
+_BOYEOT_RE = re.compile(r"것이 보였다")
+_GATEND_RE = re.compile(r"것과 같았다[.!?…]?$")
+_LECTURE_RE = re.compile(r"(는다|한다|된다|이다|있다|없다|낸다|든다|간다)[.!?…]?$")
+_SPEECH_TAG_RE = re.compile(r"(말했다|물었다|대답했다|덧붙였다|속삭였다|중얼거렸다|소리쳤다)[.!?…]?$")
+_SCENE_SPLIT_RE = re.compile(r"\n\s*(?:\*\s*){3}\s*\n")
+
+
+def _style_scan_v231(text, prior_text, hit):
+    """v2.31.0 — 종결어미 몰림 · 번역투 대명사 · 반복 (작가 2차 점검 전달사항)."""
+    for scene in _SCENE_SPLIT_RE.split(text or ""):
+        ss = _sentences(_narration(scene))
+        # 5문장 창 — 걸리면 그 창을 건너뛴다(한 몰림을 한 번만 센다)
+        for key, rx, need in (("issda_win", _ISSDA_RE, 3), ("yeot_win", _YEOT_RE, 4)):
+            i = 0
+            while i + 5 <= len(ss):
+                w = ss[i:i + 5]
+                ms = [y for y in w if rx.search(y)]
+                if len(ms) >= need:
+                    hit(key, ms[need - 1])        # 상한을 넘긴 문장 — 이 문장을 바꾼다
+                    i += 5
+                else:
+                    i += 1
+        # 연속 — '~다고 했다' 2연속, 부정 서술 3연속
+        for key, rx, need, ok in (("dago_run", _DAGO_RE, 2, None), ("neg_run", _NEGEND_RE, 3, _NEG_OK_RE)):
+            run = []
+            for y in ss + [""]:
+                if y and rx.search(y) and not (ok and ok.search(y)):
+                    run.append(y)
+                    continue
+                if len(run) >= need:
+                    hit(key, run[need - 1])
+                run = []
+        bo = [y for y in ss if _BOYEOT_RE.search(y)]
+        for y in bo[1:]:
+            hit("boyeot", y)
+    sents = _sentences(_narration(text))
+    for sn in sents:
+        if _ISSDA_RE.search(sn):
+            hit("issda_total", sn)
+        for _ in _SHE_RE.finditer(sn):
+            hit("she", sn)
+        if _HE_RE.search(" " + sn + " "):
+            hit("he", sn)
+        for _ in _GEUGEOT_RE.finditer(sn):
+            hit("geugeot", sn)
+        if _BUNYEOK_RE.search(sn):
+            hit("bunyeok", sn)
+        if _PLURAL_RE.search(sn):
+            hit("plural", sn)
+        if _GATEND_RE.search(sn):
+            hit("gat_end", sn)
+    for para in (text or "").split("\n"):
+        if not para.strip() or _QUOTE_RE.search(para):
+            continue
+        for y in _sentences(para):
+            if len(y) > 10 and _LECTURE_RE.search(y):
+                hit("lecture", y)
+    if prior_text:
+        from collections import Counter
+        _k = lambda x: re.sub(r"\s", "", x)
+        seen = Counter(x for x in _sentences(_narration(prior_text)) if len(_k(x)) >= 8)
+        for sn in sents:
+            if len(_k(sn)) >= 8 and not _SPEECH_TAG_RE.search(sn) and seen.get(sn, 0) >= 2:
+                hit("dupsent", sn)
+
+
+def supplement_issues(add_text, known_text=""):
+    """v2.31.0 — 보강 문단 한 덩어리를 넣기 전에 거른다. 걸리면 이유 목록(빈 목록이면 통과).
+
+    작가 2차 점검 4절: 보강 패스가 만든 뒤집기·경구·강의·비유 맺기·새 용어·설명 문답을 막는다.
+    """
+    t = add_text or ""
+    narr = _narration(t)
+    ss = _sentences(narr)
+    out = []
+    if any(_NEGSENT_RE.search(y) for y in ss) or _CONTRAST_RE.search(narr):
+        out.append("'~이 아니었다/~가 아니라 ~였다' 뒤집기")
+    if any(_PPUN_RE.search(y) for y in ss) or _SUMMARY_RE.search(narr):
+        out.append("'~뿐이다/그것이 전부였다' 맺기")
+    if any(_GATEND_RE.search(y) for y in ss):
+        out.append("'~것과 같았다' 비유 맺기")
+    if any(len(y) > 10 and _LECTURE_RE.search(y) for y in ss):
+        out.append("현재형 강의 문장")
+    if _SHE_RE.search(narr) or _BUNYEOK_RE.search(narr):
+        out.append("번역투 대명사")
+    if sum(1 for y in ss if _ISSDA_RE.search(y)) >= 2:
+        out.append("'있었다' 두 번 이상")
+    if sum(1 for ln in t.split("\n") if _QUOTE_RE.search(ln)) > 3:
+        out.append("설명 문답 네 문단 이상")
+    for k in _HANJA_TERM_RE.findall(t) if "_HANJA_TERM_RE" in globals() else []:
+        name = k[0] if isinstance(k, tuple) else k
+        if name and name not in (known_text or ""):
+            out.append(f"새 용어 '{name}' (사전·떡밥 맵에 없음)")
+            break
+    return out
 
 
 def _narration(text):
@@ -3456,7 +3584,7 @@ def parse_symbol_rules(glossary_text):
 _SYMBOL_REACT = re.compile(r"뜨거|뜨겁|차가|차갑|미지근|데워|식었|식어|달아오|울렸|울었|떨렸|떨었|빛|반응|저릿|따끔|싸늘|묵직")
 
 
-def style_scan(text, symbol_rules=None):
+def style_scan(text, symbol_rules=None, prior_text=""):
     """회차 한 편의 AI 말투 패턴 — {"counts":{k:n}, "over":{k:(n,cap)}, "samples":{k:[문장]}}."""
     narr = _narration(text)
     sents = _sentences(narr)
@@ -3488,6 +3616,7 @@ def style_scan(text, symbol_rules=None):
         m = re.search(r"([가-힣])([가-힣]) 것이다[.!?]?$", sn)
         if m and _has_rieul(m.group(2)) and not (m.group(2) == "을" and _jong(m.group(1)) == 20):
             hit("foreshadow", sn)     # '나올 것이다'는 예고, '뽑았을 것이다'는 과거 추측이라 제외
+    _style_scan_v231(text, prior_text, hit)     # v2.31.0
     # "…가 아니었다. …였다." 두 문장 대조
     for a, b in zip(sents, sents[1:]):
         if re.search(r"아니었다[.!?…]?$", a) and re.search(r"(였다|이었다)[.!?…]?$", b) and len(b) <= 30:
@@ -3561,6 +3690,16 @@ def style_violations(scan, limit=10, keys=None):
                             "symbol": "상징 오브젝트 반응을 빼거나 정해진 조건에서만 반응시킨다",
                             "ppun": "'~했을 뿐이다'를 '~했다'로 끝낸다",
                             "negsent": "부정한 문장을 지우거나, 바로잡는 쪽을 행동으로 쓴다",
+                            "issda_win": "'있었다'를 동작 완료형·'~채였다'·형용사 종결·문장 합치기 중 하나로 바꾼다 (상태 자체가 정보면 둔다)",
+                            "yeot_win": "'~였다' 종결을 동작이나 다른 종결로 바꾼다",
+                            "she": "'그녀'를 빼고 주어를 생략하거나 이름을 쓴다",
+                            "bunyeok": "대명사를 빼고 사람을 주어로, 목적어를 앞세우지 않는다",
+                            "dago_run": "'어젯밤 들은 말이 떠올랐다' 한 줄로 열고 뒤는 평서문으로",
+                            "issda_total": "몰린 '있었다'부터 바꾼다", "he": "'그는/그의'를 생략하거나 이름으로",
+                            "geugeot": "'그것'을 구체 명사로", "plural": "'~들'을 뺀다",
+                            "neg_run": "부정 서술 셋 중 하나를 동작으로", "boyeot": "명사로 끝내거나 동작으로 바꾼다",
+                            "gat_end": "비유를 빼고 결과를 직접 쓴다", "lecture": "그 장면 인물의 감각·판단으로 바꾼다",
+                            "dupsent": "앞 회차와 다른 반응 묘사로 바꾼다",
                         }.get(key, "")})
             if len(out) >= limit:
                 return out

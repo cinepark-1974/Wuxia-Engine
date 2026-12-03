@@ -1,9 +1,16 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.30.0 — main.py
+👖 BLUE JEANS WUXIA ENGINE v2.31.0 — main.py
 무협 웹소설 집필 엔진 (Streamlit Cloud 배포용)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.31.0 (2026-12-03) — 작가 2차 점검(아미고 1~15화) 전달사항 반영
+  · 문체 검수: '있었다' 몰림(5문장 중 3)·'였다' 몰림(5문장 중 4)·'그녀' 3회 이상·번역투 구조·'~다고 했다' 연속 → 필수(T1) 실패
+    '있었다' 화당 12회 초과·'그는/그의'·'그것'·복수 '~들'·부정 3연속·'~것이 보였다'·'것과 같았다'·현재형 강의·앞 회차와 같은 문장 → 경고(T2)
+    단문 3연속은 경고로 내림 (작가 수정본도 쓰는 리듬)
+  · 분량 보강: 덧붙일 문단마다 거름망(supplement_issues) — 뒤집기·경구·강의·비유 맺기·대명사·새 용어·설명 문답이 있으면 버린다.
+    보강은 지금 원고(episodes_15) 기준으로만 끼워 넣고, 끝난 뒤 문체 검수를 다시 돌린다 (기존 재판정 유지)
+  · 문체 점검 표에 새 항목 열 추가
 v2.30.0 (2026-12-03) — 작가 수작업 교정(아미고 1~15화)을 엔진에 반영
   · 집필 규칙 [작가 교정] 11개 (prompt.py), Core Arc 규칙 14 (회차 끝)
   · 문체 점검에 '~했을 뿐이다'·'~이 아니었다' 패턴 추가 (engine_validator.py, 필수 T1, 회차당 1회)
@@ -648,6 +655,7 @@ from engine_validator import (
     hanja_variants,                 # v2.15.0
     series_check,                   # v2.15.0,
     style_scan, parse_symbol_rules, roster_gaps, STYLE_LABELS,   # v2.19.0
+    supplement_issues,                     # v2.31.0 — 보강 문단 거름망
     format_dialogue_paragraphs, dialogue_layout_issues,           # v2.20.0
 )
 
@@ -2185,6 +2193,17 @@ def fix_episode_pipeline(ep, rating, platform):
                                            continuity_block=_continuity_for(ep, rating)),
                 max_tokens=MAX_TOKENS_STRUCTURE,
             ))
+            # v2.31.0 — 덧붙일 문단마다 거름망. 걸린 문단은 버린다 (작가 2차 점검 4절)
+            # 새 용어는 떡밥 맵에 회수 계획이 있거나 이미 원고에 나온 것만 허용 (사전·기획서에만 있는 것은 새 용어로 본다)
+            _known = "\n".join(str(x or "") for x in (
+                json.dumps(S.get("plant_map_core") or {}, ensure_ascii=False), _prior_text(ep, rating), text))
+            _kept, _drop = [], []
+            for _a in (adds if isinstance(adds, list) else []):
+                _why = supplement_issues(str((_a or {}).get("add") or ""), _known) if isinstance(_a, dict) else ["형식 오류"]
+                (_drop if _why else _kept).append((_a, _why))
+            if _drop:
+                out["steps"].append(f"보강 문단 {len(_drop)}개 버림 (" + "; ".join(sorted({w for _, ws in _drop for w in ws}))[:160] + ")")
+            adds = [a for a, _ in _kept]
             grown, n_add = _insert_paragraphs(text, adds)
             if n_add and len(grown) > len(text):
                 out["steps"].append(f"무협 분량 보강 {len(text):,}→{len(grown):,}자 ({n_add}곳 삽입)")
@@ -4535,14 +4554,17 @@ with tab3:
                         st.markdown("\n".join(f"- EP{e}: {', '.join(v)}" for e, v in _meta.items()))
                     # v2.19.0 — 문체 표 (T1·T2) · 등장 공백 (E1)
                     _srules = parse_symbol_rules(st.session_state.get("canon_glossary") or "")
-                    _skeys = ["contrast", "meaning", "summary", "foreshadow", "expo_para", "triple", "first", "simile", "daesin"]
+                    _skeys = ["contrast", "meaning", "summary", "foreshadow", "expo_para", "triple", "first", "simile", "daesin",
+                              "ppun", "negsent", "issda_win", "issda_total", "yeot_win", "she", "he", "bunyeok",
+                              "dago_run", "neg_run", "dupsent"]   # v2.31.0
                     _rows = []
                     for _e in _done_eps:
-                        _scn = style_scan(_texts_now[_e], _srules)
+                        _scn = style_scan(_texts_now[_e], _srules,
+                                          "\n".join(_texts_now[_x] for _x in _done_eps if _x < _e))   # v2.31.0 앞 회차 반복
                         _r = {"회차": f"EP{_e}"}
                         for _k in _skeys:
                             _n = _scn["counts"].get(_k, 0)
-                            _r[STYLE_LABELS[_k][:10]] = f"{_n}⚠" if _k in _scn["over"] else str(_n)
+                            _r[STYLE_LABELS[_k][:12]] = f"{_n}⚠" if _k in _scn["over"] else str(_n)
                         for _sr in _srules:
                             _kk = f"symbol:{_sr['name']}"
                             _r[_sr["name"]] = f"{_scn['counts'].get(_kk, 0)}⚠" if _kk in _scn["over"] else str(_scn["counts"].get(_kk, 0))
