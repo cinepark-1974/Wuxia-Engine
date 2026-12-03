@@ -3390,15 +3390,18 @@ STYLE_CAPS = {
     "foreshadow": 0,    # 서술자 예고 "~ㄹ 것이다."
     "expo_para": 0,     # 현재형 해설 문단
     "daesin": 4,        # 문장 첫머리 "대신/다만" (해설 템플릿 신호)
+    "ppun": 1,          # v2.30.0 행동 뒤 "~했을 뿐이다/뿐이었다" (작가 교정 14 → 1)
+    "negsent": 1,       # v2.30.0 "~이 아니었다." 부정 후 바로잡기 (작가 교정 19 → 1)
 }
 # T1(필수): 서술자 결론·예고·해설 문단·장면 끝 리듬·상징 반응 / T2(권장 경고): 어휘 반복
-STYLE_T1 = ("contrast", "meaning", "summary", "foreshadow", "expo_para", "triple", "symbol")
+STYLE_T1 = ("contrast", "meaning", "summary", "foreshadow", "expo_para", "triple", "symbol", "ppun", "negsent")
 STYLE_T2 = ("first", "simile", "daesin")
 STYLE_LABELS = {
     "contrast": "'~가 아니라 ~였다' 대조 서술", "meaning": "'~라는 뜻이었다'", "summary": "'그게 전부였다'류 결론",
     "first": "'처음'", "simile": "비유('~처럼/~것 같았다/~듯')", "triple": "장면 끝 단문 3연속",
     "foreshadow": "서술자 예고('~할 것이다')", "expo_para": "현재형 해설 문단", "daesin": "'대신/다만' 약점 접속",
     "symbol": "상징 오브젝트 반응",
+    "ppun": "'~했을 뿐이다' 꼬리", "negsent": "'~이 아니었다' 부정 후 바로잡기",
 }
 _QUOTE_RE = re.compile(r"[“\"「『][^”\"」』]*[”\"」』]")
 _SENT_SPLIT = re.compile(r"(?<=[.!?…])\s+|\n+")
@@ -3411,6 +3414,8 @@ _SIMILE_RE = re.compile(r"처럼|것 같았다|것 같은|듯했다|듯이|듯�
 _PRESENT_END_RE = re.compile(r"(한다|된다|는다|ㄴ다|진다|있다|없다|이다|않는다|난다|운다|친다|든다|간다|온다)[.!?]?$")
 _PAST_END_RE = re.compile(r"(았다|었다|였다|했다|됐다|겠다|던 것이다)[.!?]?$")
 _DAESIN_RE = re.compile(r"^(대신|다만)[ ,]")
+_PPUN_RE = re.compile(r"[가-힣] 뿐이(다|었다)[.!?…]?$")          # v2.30.0 '밀었을 뿐이다' (명사+뿐 '셋뿐이었다'는 제외)
+_NEGSENT_RE = re.compile(r"(이|가|것이|서가|게) 아니었다[.!?…]?$")  # v2.30.0 '경고가 아니었다.' 
 
 
 def _narration(text):
@@ -3476,6 +3481,10 @@ def style_scan(text, symbol_rules=None):
             hit("simile", sn)
         if _DAESIN_RE.search(sn):
             hit("daesin", sn)
+        if _PPUN_RE.search(sn):
+            hit("ppun", sn)
+        if _NEGSENT_RE.search(sn):
+            hit("negsent", sn)
         m = re.search(r"([가-힣])([가-힣]) 것이다[.!?]?$", sn)
         if m and _has_rieul(m.group(2)) and not (m.group(2) == "을" and _jong(m.group(1)) == 20):
             hit("foreshadow", sn)     # '나올 것이다'는 예고, '뽑았을 것이다'는 과거 추측이라 제외
@@ -3550,6 +3559,8 @@ def style_violations(scan, limit=10, keys=None):
                             "expo_para": "현재형 해설을 인물 대사·실패·전투 결과로 바꾼다",
                             "daesin": "'대신/다만' 약점 해설을 장면 속 실패로 바꾼다",
                             "symbol": "상징 오브젝트 반응을 빼거나 정해진 조건에서만 반응시킨다",
+                            "ppun": "'~했을 뿐이다'를 '~했다'로 끝낸다",
+                            "negsent": "부정한 문장을 지우거나, 바로잡는 쪽을 행동으로 쓴다",
                         }.get(key, "")})
             if len(out) >= limit:
                 return out

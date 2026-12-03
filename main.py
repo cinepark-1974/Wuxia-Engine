@@ -1,9 +1,12 @@
 """
-👖 BLUE JEANS WUXIA ENGINE v2.29.0 — main.py
+👖 BLUE JEANS WUXIA ENGINE v2.30.0 — main.py
 무협 웹소설 집필 엔진 (Streamlit Cloud 배포용)
 © 2026 BLUE JEANS PICTURES
 
 [변경 이력]
+v2.30.0 (2026-12-03) — 작가 수작업 교정(아미고 1~15화)을 엔진에 반영
+  · 집필 규칙 [작가 교정] 11개 (prompt.py), Core Arc 규칙 14 (회차 끝)
+  · 문체 점검에 '~했을 뿐이다'·'~이 아니었다' 패턴 추가 (engine_validator.py, 필수 T1, 회차당 1회)
 v2.29.0 (2026-12-01) — 📚 용어사전이 엔진에 실린다
   · 회차를 쓰고 대장을 만들 때마다 사전에 없는 새 용어를 사전 끝에 자동으로 덧붙인다 (추가 호출 없음, _glossary_text·_glossary_absorb)
   · 덧붙인 줄은 다음 회차 집필·판정·한자 병기 검사에 바로 들어가고 백업 JSON에도 저장된다
